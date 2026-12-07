@@ -35,7 +35,7 @@
   let timers = [], tick = 0, ac;
 
   const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-  const save = () => localStorage.setItem(KEY, JSON.stringify({ medals, pool, best }));
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ medals, pool, best })); } catch {} };
 
   function beep(f, d = 0.09, type = 'square', at = 0, vol = 0.05) {
     if (!sound) return;
