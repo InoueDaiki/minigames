@@ -1114,64 +1114,82 @@
 
   function hold(key, apply) {
     return {
-      onpointerdown: (e) => { e.currentTarget.setPointerCapture(e.pointerId); pressed[key] = true; apply(true); },
+      onpointerdown: (e) => { e.preventDefault(); try { e.currentTarget.setPointerCapture(e.pointerId); } catch {} pressed[key] = true; apply(true); },
       onpointerup: () => { pressed[key] = false; apply(false); },
       onpointercancel: () => { pressed[key] = false; apply(false); },
+      onlostpointercapture: () => { if (pressed[key]) { pressed[key] = false; apply(false); } },
     };
   }
+  // ボタンは pointerdown で即反応させる（片手でブレーキを押したまま別の指で押しても click は来ないため）
+  const tap = (fn) => ({
+    onpointerdown: (e) => { e.preventDefault(); fn(); },
+    onclick: (e) => { if (e.detail === 0) fn(); }, // キーボード操作（Enter/Space）
+  });
   const L = hold('l', (on) => (steerUI = on ? 1 : steerUI === 1 ? 0 : steerUI));
   const R = hold('r', (on) => (steerUI = on ? -1 : steerUI === -1 ? 0 : steerUI));
-  const Gp = hold('g', (on) => (throttleUI = on ? 1 : 0));
-  const B = hold('b', (on) => (throttleUI = on ? -1 : 0));
+  const Gp = hold('g', (on) => (throttleUI = on ? 1 : throttleUI === 1 ? 0 : throttleUI));
+  const B = hold('b', (on) => (throttleUI = on ? -1 : throttleUI === -1 ? 0 : throttleUI));
+  // 長押しでの文字選択・メニュー（とそのバイブ）を出さない
+  function noLongPress(node) {
+    const ts = (e) => { if (!e.target.closest('a')) e.preventDefault(); };
+    const cm = (e) => e.preventDefault();
+    node.addEventListener('touchstart', ts, { passive: false });
+    node.addEventListener('contextmenu', cm);
+    return { destroy() { node.removeEventListener('touchstart', ts); node.removeEventListener('contextmenu', cm); } };
+  }
 </script>
 
-<div class="game" bind:this={root} style="--accent:{game.color}">
+<div class="game" bind:this={root} use:noLongPress style="--accent:{game.color}">
   <canvas bind:this={canvas}></canvas>
 
-  <div class="top">
-    <a class="btn btn--icon" href="#/" aria-label="一覧へ戻る">←</a>
-    <span class="pill">🛞 <b>{speed}</b> km/h</span>
-    <span class="pill">接触 <b>{hits}</b></span>
-    <span class="pill gearpill"><b>{gear}</b>{#if pbrake}<i class="pb">Ⓟ</i>{/if}<i class="wk" class:lit={blink && (winker === 'L' || winker === 'H')}>◀</i><i class="wk" class:lit={blink && (winker === 'R' || winker === 'H')}>▶</i></span>
-    <span class="pill area">📍 <b>{area}</b></span>
-    <button class="btn view" onclick={() => root.__setView((view + 1) % 3)}>👁 {VIEWS[view]}</button>
-  </div>
-
-  <div class="vehicles">
-    {#each VEHICLES as v}
-      <button class="vbtn" class:on={vehicleId === v.id} onclick={() => root.__setVehicle(v.id)} aria-label={v.name}>
-        <span>{v.icon}</span><small>{v.name}</small>
-      </button>
-    {/each}
-    <button class="vbtn" onclick={() => { root.__resetCones(); root.__respawn(); }} aria-label="発着点に戻る"><span>🏁</span><small>発着点へ</small></button>
-  </div>
-
-  {#if toast}<div class="toast">{toast}</div>{/if}
-
-  <div class="signals">
-    <button class="sig" class:on={winker === 'L'} onclick={() => root.__winker('L')} aria-label="左ウィンカー">◀</button>
-    <button class="sig haz" class:on={winker === 'H'} onclick={() => root.__winker('H')} aria-label="ハザード">△</button>
-    <button class="sig" class:on={winker === 'R'} onclick={() => root.__winker('R')} aria-label="右ウィンカー">▶</button>
-  </div>
-
-  <div class="shifter">
-    {#if vehicleId !== 'bike'}
-      <button class="pbk" class:on={pbrake} onclick={() => root.__pbrake()} aria-label="サイドブレーキ">サイド<br />ブレーキ<b>{pbrake ? '引く' : '解除'}</b></button>
-    {/if}
-    <div class="gears">
-      {#each vehicleId === 'bike' ? ['N', 'D'] : ['P', 'R', 'N', 'D'] as g}
-        <button class="gbtn" class:on={gear === g} onclick={() => root.__shift(g)}>{g}</button>
-      {/each}
+  <div class="hud">
+    <div class="row">
+      <a class="btn btn--icon back" href="#/" aria-label="一覧へ戻る">←</a>
+      <span class="pill"><b>{speed}</b>km/h</span>
+      <span class="pill">接触<b>{hits}</b></span>
+      <span class="pill gearpill"><b>{gear}</b>{#if pbrake}<i class="pb">Ⓟ</i>{/if}<i class="wk" class:lit={blink && (winker === 'L' || winker === 'H')}>◀</i><i class="wk" class:lit={blink && (winker === 'R' || winker === 'H')}>▶</i></span>
+      <span class="pill area">📍<b>{area}</b></span>
     </div>
+    <div class="row end">
+      <button class="btn view" {...tap(() => root.__setView((view + 1) % 3))}>👁 {VIEWS[view]}</button>
+      {#each VEHICLES as v}
+        <button class="vbtn" class:on={vehicleId === v.id} {...tap(() => root.__setVehicle(v.id))} aria-label={v.name}>
+          <span>{v.icon}</span><small>{v.name}</small>
+        </button>
+      {/each}
+      <button class="vbtn" {...tap(() => { root.__resetCones(); root.__respawn(); })} aria-label="発着点に戻る"><span>🏁</span><small>発着点へ</small></button>
+    </div>
+    {#if toast}<div class="toast">{toast}</div>{/if}
   </div>
 
-  <div class="pedals left">
-    <button class="pad" class:on={pressed.l} {...L} aria-label="左">◀</button>
-    <button class="pad" class:on={pressed.r} {...R} aria-label="右">▶</button>
-  </div>
-  <div class="pedals right">
-    <button class="pad tall brake" class:on={pressed.b} {...B} aria-label="ブレーキ">ブレーキ</button>
-    <button class="pad tall gas" class:on={pressed.g} {...Gp} aria-label="アクセル">アクセル</button>
+  <div class="controls">
+    <div class="side left">
+      <div class="signals">
+        <button class="sig" class:on={winker === 'L'} {...tap(() => root.__winker('L'))} aria-label="左ウィンカー">◀</button>
+        <button class="sig haz" class:on={winker === 'H'} {...tap(() => root.__winker('H'))} aria-label="ハザード">△</button>
+        <button class="sig" class:on={winker === 'R'} {...tap(() => root.__winker('R'))} aria-label="右ウィンカー">▶</button>
+      </div>
+      <div class="pads">
+        <button class="pad" class:on={pressed.l} {...L} aria-label="左">◀</button>
+        <button class="pad" class:on={pressed.r} {...R} aria-label="右">▶</button>
+      </div>
+    </div>
+    <div class="side right">
+      <div class="shifter">
+        {#if vehicleId !== 'bike'}
+          <button class="pbk" class:on={pbrake} {...tap(() => root.__pbrake())} aria-label="サイドブレーキ">サイドブレーキ<b>{pbrake ? '引く' : '解除'}</b></button>
+        {/if}
+        <div class="gears">
+          {#each vehicleId === 'bike' ? ['N', 'D'] : ['P', 'R', 'N', 'D'] as g}
+            <button class="gbtn" class:on={gear === g} {...tap(() => root.__shift(g))}>{g}</button>
+          {/each}
+        </div>
+      </div>
+      <div class="pads">
+        <button class="pad tall brake" class:on={pressed.b} {...B} aria-label="ブレーキ">ブレーキ</button>
+        <button class="pad tall gas" class:on={pressed.g} {...Gp} aria-label="アクセル">アクセル</button>
+      </div>
+    </div>
   </div>
   <p class="hint">画面をスワイプで視点移動 ・ キー: ←→ ハンドル / ↑ アクセル / ↓ ブレーキ / P R N D ギア / G サイド / Q E ウィンカー / H ハザード / V 視点 / 1-3 車種 / T 発着点</p>
 </div>
@@ -1179,65 +1197,71 @@
 <style>
   .game {
     position: fixed; inset: 0; z-index: 10; background: #6ec3ff;
-    touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
   }
+  .game :global(*) { -webkit-touch-callout: none; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  .top {
-    position: absolute; top: calc(var(--safe-t) + 10px); left: calc(var(--safe-l) + 10px); right: calc(var(--safe-r) + 10px);
-    display: flex; gap: var(--s-2); align-items: center; pointer-events: none;
+  button { touch-action: none; -webkit-user-select: none; user-select: none; }
+
+  /* ---- 上部: 計器と切り替え（狭い画面では折り返す） ---- */
+  .hud {
+    position: absolute; top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 8px); right: calc(var(--safe-r) + 8px);
+    display: flex; flex-direction: column; gap: 6px; pointer-events: none;
   }
-  .top > * { pointer-events: auto; }
-  .pill { background: rgba(15, 13, 43, .72); color: #fff; min-height: 40px; padding: 0 var(--s-3); }
-  .pill b { color: #fff; font-size: var(--fs-md); min-width: 2ch; text-align: right; }
-  .view { margin-left: auto; min-height: 40px; padding: 0 var(--s-4); font-size: var(--fs-sm); }
-  .vehicles {
-    position: absolute; top: calc(var(--safe-t) + 60px); right: calc(var(--safe-r) + 10px);
-    display: flex; gap: 6px;
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .row.end { justify-content: flex-end; }
+  .row > * { pointer-events: auto; }
+  .back { width: 40px; min-height: 40px; }
+  .pill {
+    background: rgba(15, 13, 43, .72); color: #fff; min-height: 36px; padding: 0 12px; gap: 6px;
+    white-space: nowrap; font-size: 12px;
   }
+  .pill b { color: #fff; font-size: 16px; min-width: 2ch; text-align: right; }
+  .area b { text-align: left; }
+  .view { min-height: 44px; padding: 0 14px; font-size: 13px; white-space: nowrap; margin-right: auto; }
   .vbtn {
-    width: 58px; height: 52px; border: 0; border-radius: var(--r-sm); cursor: pointer;
+    width: 54px; height: 48px; border: 0; border-radius: var(--r-sm); cursor: pointer;
     background: rgba(15, 13, 43, .65); color: #fff; font: 700 10px/1.1 var(--font);
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   }
-  .vbtn span { font-size: 20px; line-height: 1; }
+  .vbtn span { font-size: 19px; line-height: 1; }
   .vbtn.on { background: var(--accent); color: #0f0d2b; }
-  .pedals {
-    position: absolute; bottom: calc(var(--safe-b) + 24px); display: flex; gap: var(--s-3); align-items: flex-end;
-  }
-  .pedals.left { left: calc(var(--safe-l) + 16px); }
-  .pedals.right { right: calc(var(--safe-r) + 16px); }
-  .pad {
-    width: 84px; height: 84px; border: 0; border-radius: var(--r-md); font: 900 28px/1 var(--font); color: #fff;
-    background: rgba(15, 13, 43, .6); box-shadow: 0 0 0 3px rgba(255, 255, 255, .35) inset; touch-action: none; cursor: pointer;
-  }
-  .pad.tall { height: 120px; }
-  .gas { background: rgba(40, 170, 100, .75); }
-  .brake { background: rgba(220, 70, 90, .75); }
-  .pad.on { filter: brightness(1.4); transform: scale(.96); }
-  .gearpill { gap: 6px; }
-  .gearpill b { color: #ffd23f; font-size: var(--fs-md); }
+  .gearpill b { color: #ffd23f; }
   .gearpill i { font-style: normal; font-size: 12px; }
   .gearpill .pb { color: #ff5a5a; font-weight: 900; }
   .wk { color: #2a4a33; }
   .wk.lit { color: #2bff6a; }
   .toast {
-    position: absolute; top: calc(var(--safe-t) + 118px); left: 50%; transform: translateX(-50%);
-    background: rgba(15, 13, 43, .82); color: #fff; padding: 8px 16px; border-radius: var(--r-pill);
-    font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; pointer-events: none; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
+    align-self: center; background: rgba(15, 13, 43, .85); color: #fff; padding: 8px 16px; border-radius: 14px;
+    font-size: 13px; font-weight: 700; text-align: center; max-width: 100%;
   }
-  .signals {
-    position: absolute; left: calc(var(--safe-l) + 16px); bottom: calc(var(--safe-b) + 120px); display: flex; gap: 8px;
+
+  /* ---- 下部: 左=ウィンカーとハンドル / 右=ギア・サイドブレーキとペダル ---- */
+  .controls {
+    position: absolute; left: calc(var(--safe-l) + 12px); right: calc(var(--safe-r) + 12px); bottom: calc(var(--safe-b) + 22px);
+    display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none;
   }
+  .side { display: flex; gap: 10px; align-items: flex-end; pointer-events: none; }
+  .side > * { pointer-events: auto; }
+  .side.left { flex-direction: column; align-items: flex-start; }
+  .pads { display: flex; gap: 10px; align-items: flex-end; }
+  .pad {
+    width: 80px; height: 80px; border: 0; border-radius: var(--r-md); font: 900 26px/1 var(--font); color: #fff;
+    background: rgba(15, 13, 43, .6); box-shadow: 0 0 0 3px rgba(255, 255, 255, .35) inset; cursor: pointer;
+  }
+  .pad.tall { height: 116px; font-size: 15px; }
+  .gas { background: rgba(40, 170, 100, .78); }
+  .brake { background: rgba(220, 70, 90, .78); }
+  .pad.on { filter: brightness(1.4); transform: scale(.96); }
+  .signals { display: flex; gap: 8px; }
   .sig {
-    width: 52px; height: 40px; border: 0; border-radius: var(--r-sm); cursor: pointer; font: 900 16px/1 var(--font);
+    width: 50px; height: 40px; border: 0; border-radius: var(--r-sm); cursor: pointer; font: 900 16px/1 var(--font);
     background: rgba(15, 13, 43, .6); color: #c9a85a; box-shadow: 0 0 0 2px rgba(255, 200, 80, .35) inset;
   }
-  .sig.haz { color: #ff7a7a; width: 44px; }
+  .sig.haz { color: #ff7a7a; width: 42px; }
   .sig.on { background: #ffb020; color: #1a1200; }
-  .shifter {
-    position: absolute; right: calc(var(--safe-r) + 212px); bottom: calc(var(--safe-b) + 24px);
-    display: flex; flex-direction: column; gap: 8px; align-items: stretch;
-  }
+  .shifter { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
   .gears { display: flex; flex-direction: column; background: rgba(15, 13, 43, .7); border-radius: var(--r-sm); padding: 4px; gap: 3px; }
   .gbtn {
     width: 52px; height: 34px; border: 0; border-radius: 8px; cursor: pointer; background: transparent; color: #8b93a5;
@@ -1245,15 +1269,33 @@
   }
   .gbtn.on { background: #ffd23f; color: #0f0d2b; }
   .pbk {
-    width: 60px; border: 0; border-radius: var(--r-sm); cursor: pointer; padding: 6px 0; line-height: 1.15;
-    background: rgba(15, 13, 43, .7); color: #cfd6e4; font: 700 10px/1.15 var(--font);
+    width: 60px; border: 0; border-radius: var(--r-sm); cursor: pointer; padding: 6px 4px;
+    background: rgba(15, 13, 43, .7); color: #cfd6e4; font: 700 10px/1.2 var(--font);
   }
   .pbk b { display: block; margin-top: 3px; font-size: 12px; color: #8b93a5; }
   .pbk.on { box-shadow: 0 0 0 2px #ff5a5a inset; }
   .pbk.on b { color: #ff5a5a; }
-  .pad.tall { font-size: 15px; }
   .hint {
-    position: absolute; bottom: calc(var(--safe-b) + 4px); left: 0; right: 0; text-align: center; margin: 0;
+    position: absolute; bottom: calc(var(--safe-b) + 3px); left: 0; right: 0; text-align: center; margin: 0;
     font-size: 10px; color: rgba(15, 13, 43, .7); pointer-events: none;
+  }
+  /* タッチ端末ではキーボードの説明を出さない */
+  @media (pointer: coarse) { .hint { display: none; } }
+
+  /* 縦持ち: 右側はギアを横並びにしてペダルの上へ */
+  @media (max-aspect-ratio: 1/1) {
+    .side.right { flex-direction: column; align-items: flex-end; }
+    .shifter { flex-direction: column; align-items: flex-end; gap: 6px; }
+    .gears { flex-direction: row; }
+    .gbtn { width: 38px; height: 38px; }
+    .pbk { width: auto; white-space: nowrap; padding: 8px 10px; display: flex; gap: 6px; align-items: center; }
+    .pbk b { margin-top: 0; }
+    .pad { width: 74px; height: 74px; }
+    .pad.tall { height: 104px; }
+    .controls { bottom: calc(var(--safe-b) + 16px); }
+  }
+  @media (max-width: 380px) {
+    .sig { width: 44px; } .sig.haz { width: 38px; }
+    .pad { width: 68px; } .pad.tall { font-size: 13px; } .gbtn { width: 34px; }
   }
 </style>
