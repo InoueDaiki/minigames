@@ -10,6 +10,10 @@ const MAX_COINS = 900;
 const START_CREDITS = 50;
 const BEST_KEY = 'medal-best';
 const rnd = (a, b) => a + Math.random() * (b - a);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
 
 // ---------- テクスチャ（canvas で生成） ----------
 function canvasTex(size, draw, { repeat = null, color = true } = {}) {
@@ -301,7 +305,7 @@ export async function createGame(canvas, ui) {
   let audio = null, muted = false;
   const state = {
     credits: START_CREDITS,
-    best: Math.max(START_CREDITS, +localStorage.getItem(BEST_KEY) || 0),
+    best: Math.max(START_CREDITS, +store.get(BEST_KEY) || 0),
     won: 0,
     over: false,
   };
@@ -314,7 +318,7 @@ export async function createGame(canvas, ui) {
     dispense() { audio?.dispense(); },
     payout(c, p, quiet) {
       state.credits++; state.won++;
-      if (state.credits > state.best) { state.best = state.credits; localStorage.setItem(BEST_KEY, state.best); }
+      if (state.credits > state.best) { state.best = state.credits; store.set(BEST_KEY, state.best); }
       lastPayoutT = simTime;
       if (!quiet) {
         combo = comboT > 0 ? combo + 1 : 0; comboT = 0.6;

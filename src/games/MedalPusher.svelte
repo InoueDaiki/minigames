@@ -3,6 +3,11 @@
 
   let { game } = $props();
 
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+
   let canvas, wrap;
   let api = null;
   let loading = $state(true);
@@ -11,7 +16,7 @@
   let best = $state(0);
   let won = $state(0);
   let over = $state(false);
-  let muted = $state(localStorage.getItem('medal-muted') === '1');
+  let muted = $state(store.get('medal-muted') === '1');
   let bumping = $state(false);
   let banner = $state(null);
   let bannerKey = $state(0);
@@ -55,7 +60,7 @@
     e.currentTarget.setPointerCapture?.(e.pointerId);
   }
   function release() { holding = false; api?.setHold(false); }
-  function toggleMute() { muted = !muted; localStorage.setItem('medal-muted', muted ? '1' : '0'); api?.setMuted(muted); }
+  function toggleMute() { muted = !muted; store.set('medal-muted', muted ? '1' : '0'); api?.setMuted(muted); }
 
   function onkeydown(e) {
     if (e.code === 'Space' || e.key === 'Enter') {
