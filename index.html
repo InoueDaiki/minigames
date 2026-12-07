@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14161f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>Mini Games</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;background:#14161f;color:#eceef5;font-family:system-ui,sans-serif;padding:env(safe-area-inset-top) 16px 32px}
+  h1{font-size:1.4rem;margin:24px 0 4px}
+  p.sub{margin:0 0 20px;color:#8b90a5;font-size:.9rem}
+  #list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+  a.card{display:block;background:#1f2230;border-radius:14px;padding:16px;text-decoration:none;color:inherit;border:1px solid #2b2f42}
+  a.card:active{transform:scale(.97)}
+  .e{font-size:2.2rem}.t{font-weight:600;margin-top:6px}.d{font-size:.8rem;color:#8b90a5;margin-top:4px}
+  #st{margin-top:24px;font-size:.8rem;color:#8b90a5}
+</style>
+</head>
+<body>
+<h1>🎮 Mini Games</h1>
+<p class="sub">暇つぶし用の自作ミニゲーム集</p>
+<div id="list"></div>
+<div id="st"></div>
+<script>
+fetch('games.json').then(r=>r.json()).then(gs=>{
+  list.innerHTML = gs.map(g=>`<a class="card" href="${g.path}"><div class="e">${g.emoji||'🎲'}</div><div class="t">${g.title}</div><div class="d">${g.desc||''}</div></a>`).join('');
+});
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
+    st.textContent='✈️ オフライン利用の準備OK';
+  }).catch(()=>{st.textContent='オフライン準備に失敗（HTTPS必須）'});
+}
+</script>
+</body>
+</html>
