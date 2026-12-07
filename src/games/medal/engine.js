@@ -408,7 +408,7 @@ export async function createGame(canvas, ui) {
     towerLayer(i) { audio?.towerLayer(i); },
   };
   const sim = createSim(RAPIER, hooks);
-  sim.fillStage(120);
+  sim.fillStage(170);
   sim.stats.payouts = 0;
 
   // ---------- 入力 ----------
@@ -540,7 +540,7 @@ export async function createGame(canvas, ui) {
     }
     // 立っているタワー（剛体）を構成するコイン。積み上げ中は積んだ段まで描く
     const T = sim.tower;
-    if (T) {
+    if (T && T.rigid) {
       const tp = T.body.translation(), tq = T.body.rotation();
       towerM.compose(pv.set(tp.x, tp.y, tp.z), q.set(tq.x, tq.y, tq.z, tq.w), one);
       for (let i = 0; i < towerLocal.length && n < MAX_COINS; i++) {

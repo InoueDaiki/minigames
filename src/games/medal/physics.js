@@ -20,7 +20,7 @@ export const C = {
   stageBack: -1.3,
 
   pusherTop: 0.32,
-  pusherC: 0.0, pusherA: 1.5, pusherT: 4.0,   // 前面 z = C + A*sin(...)
+  pusherC: 0.6, pusherA: 0.9, pusherT: 4.0,   // 前面 z = C + A*sin(...)。引っ込んでも奥の壁からコイン1枚分残る
 
   slotX: 0, slotY: 10.35,          // コイン吐き出し位置
   pivotY: 10.5, barOff: 0.8, barLen: 2.2, barSwing: 0.5, barPeriod: 2.7,
@@ -34,8 +34,9 @@ export const C = {
 
   ballRoll: 7, ballRollBig: 4.5,
   rampZ0: 6.2, rampH: 0.14,   // 前縁手前の上り坂（z0 から前縁まで高さ rampH まで上がる）
-  // コインタワー: 中心1列＋周囲6列をらせん状にねじって積む。立っている間は1つの剛体。
-  towerZ: 3.3, towerLayers: 36, towerRing: 1.02, towerTwist: 0.07, towerR: 1.52,
+  // コインタワー: 中心は空洞で、周囲6列をらせん状にねじって積む。
+  towerRigid: false,                     // true: 立っている間は1つの剛体 / false: 1枚ずつ物理で積む
+  towerZ: 3.3, towerLayers: 24, towerRing: 1.02, towerTwist: 0.07, towerR: 1.52,
   towerRest: 6.95,                       // アルコーブ内でのタワー中心 x
   cradleH: 1.0, cradleIn: 1.58, cradleT: 0.05,  // 押し出し用のコの字
   openHalf: 1.85,                        // 右壁の搬入口の半幅（z）
@@ -52,7 +53,6 @@ export function towerLayout() {
   const pitch = C.coinHH * 2 + 0.004, H = C.towerLayers * pitch, coins = [];
   for (let i = 0; i < C.towerLayers; i++) {
     const y = -H / 2 + pitch / 2 + i * pitch, tw = i * C.towerTwist;
-    coins.push({ x: 0, y, z: 0, yaw: tw, layer: i });
     for (let j = 0; j < 6; j++) {
       const a = tw + (j * Math.PI) / 3;
       coins.push({ x: Math.cos(a) * C.towerRing, y, z: Math.sin(a) * C.towerRing, yaw: tw, layer: i });
@@ -378,20 +378,32 @@ export function createSim(RAPIER, hooks = {}) {
   sim.startTower = () => {
     if (sim.tower) return false;
     const xt = rnd(-2.0, 2.5);
-    const pitch = C.coinHH * 2 + 0.004;
-    const body = world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic().setTranslation(C.towerRest, TL.H / 2 + 0.002, C.towerZ)
-        .setLinearDamping(0.05).setAngularDamping(0.4).setCanSleep(true));
-    const vol = Math.PI * C.towerR * C.towerR * TL.H;
-    const mass = TL.coins.length * Math.PI * C.coinR * C.coinR * C.coinHH * 2;
-    const col = world.createCollider(
-      RAPIER.ColliderDesc.cylinder(TL.H / 2, C.towerR).setDensity(mass / vol).setFriction(0.5).setRestitution(0.05)
-        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS), body);
-    info.set(col.handle, 'tower');
-    sim.tower = { phase: 'stack', t: 0, layer: 0, xt, body, col, pitch };
+    const T = { phase: 'stack', t: 0, layer: 0, xt, body: null, rigid: C.towerRigid };
+    if (T.rigid) {
+      const body = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic().setTranslation(C.towerRest, TL.H / 2 + 0.002, C.towerZ)
+          .setLinearDamping(0.05).setAngularDamping(0.4).setCanSleep(true));
+      const vol = Math.PI * C.towerR * C.towerR * TL.H;
+      const mass = TL.coins.length * Math.PI * C.coinR * C.coinR * C.coinHH * 2;
+      const col = world.createCollider(
+        RAPIER.ColliderDesc.cylinder(TL.H / 2, C.towerR).setDensity(mass / vol).setFriction(0.5).setRestitution(0.05)
+          .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS), body);
+      info.set(col.handle, 'tower');
+      T.body = body; T.col = col;
+    }
+    sim.tower = T;
     hooks.tower?.('start', sim.tower);
     return true;
   };
+  // 剛体を使わない時: 1段ずつ実際のコインを置いていく
+  function placeTowerLayer(i) {
+    for (const c of TL.coins) {
+      if (c.layer !== i) continue;
+      const rot = { x: 0, y: Math.sin(c.yaw / 2), z: 0, w: Math.cos(c.yaw / 2) };
+      const coin = makeCoin(C.towerRest + c.x, c.y + TL.H / 2, C.towerZ + c.z, { rot });
+      coin.tower = true;
+    }
+  }
   function breakTower() {
     const T = sim.tower;
     const t = T.body.translation(), q = T.body.rotation(), v = T.body.linvel(), w = T.body.angvel();
@@ -414,7 +426,11 @@ export function createSim(RAPIER, hooks = {}) {
     T.t += dt;
     if (T.phase === 'stack') {
       const want = Math.min(C.towerLayers, Math.floor(T.t / 0.045) + 1);
-      while (T.layer < want) { T.layer++; hooks.towerLayer?.(T.layer); }
+      while (T.layer < want) {
+        if (!T.rigid) placeTowerLayer(T.layer);
+        T.layer++;
+        hooks.towerLayer?.(T.layer);
+      }
       if (T.layer >= C.towerLayers && T.t > C.towerLayers * 0.045 + 0.8) { T.phase = 'open'; T.t = 0; hooks.tower?.('open', T); }
     } else if (T.phase === 'open') {
       sim.doorY = C.doorClosed + (C.doorOpen - C.doorClosed) * ease(Math.min(1, T.t / 0.8));
@@ -429,9 +445,13 @@ export function createSim(RAPIER, hooks = {}) {
       if (T.t > 3.1) { T.phase = 'close'; T.t = 0; hooks.tower?.('close', T); }
     } else if (T.phase === 'close') {
       sim.doorY = C.doorOpen + (C.doorClosed - C.doorOpen) * ease(Math.min(1, T.t / 0.8));
-      if (T.t > 0.9) { T.phase = 'stand'; hooks.tower?.('end'); }
+      if (T.t > 0.9) {
+        if (T.rigid) T.phase = 'stand';
+        else sim.tower = null; // 1枚ずつのコインなので、置いたら後は普通のコインと同じ
+        hooks.tower?.('end');
+      }
     }
-    if (sim.tower && T.phase !== 'stack' && T.phase !== 'open') {
+    if (sim.tower && T.rigid && T.phase !== 'stack' && T.phase !== 'open') {
       const q = T.body.rotation(), p = T.body.translation();
       const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
       if (upY < C.towerBreakTilt || p.y < TL.H / 2 - 0.5) breakTower();
@@ -583,6 +603,7 @@ export function createSim(RAPIER, hooks = {}) {
   };
   sim.step = step;
   sim.removeCoin = removeCoin;
+  sim.makeCoin = makeCoin;
   sim.PUSHER_MAX = PUSHER_MAX;
   return sim;
 }
