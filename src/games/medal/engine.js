@@ -370,7 +370,6 @@ export async function createGame(canvas, ui) {
   };
   const sim = createSim(RAPIER, hooks);
   sim.fillStage(120);
-  for (let i = 0; i < 300; i++) sim.step();
   sim.stats.payouts = 0;
 
   // ---------- 入力 ----------

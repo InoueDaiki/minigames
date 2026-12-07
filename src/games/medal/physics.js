@@ -239,19 +239,41 @@ export function createSim(RAPIER, hooks = {}) {
   };
 
   // 盤面ではなくステージに初期コインを敷く
-  sim.fillStage = (n) => {
-    let k = 0;
-    for (let layer = 0; layer < 4 && k < n; layer++) {
-      for (let row = 0; row < 40 && k < n; row++) {
-        const z = 1.1 + row * 1.0;
-        if (z > C.stageEdge - 1.1) break;
-        for (let i = 0; i < 9 && k < n; i++) {
-          const x = (i - 4) * 1.08 + (row % 2 ? 0.27 : -0.27);
-          makeCoin(x + rnd(-0.03, 0.03), 0.09 + layer * 0.19, z + rnd(-0.03, 0.03), { flat: true });
-          k++;
+  // 初期コイン: ランダムな位置・向き・傾きで何回かに分けてばらまき、物理で落ち着かせる。
+  // ところどころに小さな山ができるよう、一部は塊の中心の近くに寄せる。
+  // 落ち着く間に前縁から落ちたコインは払い出しに数えない。
+  sim.fillStage = (n, settleSec = 2.5) => {
+    const saved = hooks.payout;
+    hooks.payout = null;
+    const heaps = Array.from({ length: 4 }, () => ({ x: rnd(-3.5, 3.5), z: rnd(1.8, 6.0) }));
+    const batch = 16;
+    for (let k = 0; k < n; k += batch) {
+      for (let i = 0; i < batch && k + i < n; i++) {
+        let x, z;
+        if (Math.random() < 0.35) {
+          const h = heaps[(Math.random() * heaps.length) | 0];
+          x = h.x + rnd(-0.9, 0.9); z = h.z + rnd(-0.9, 0.9);
+        } else {
+          x = rnd(-4.5, 4.5); z = rnd(1.0, C.stageEdge - 0.4);
         }
+        x = Math.max(-4.55, Math.min(4.55, x));
+        z = Math.max(0.95, Math.min(C.stageEdge - 0.45, z));
+        // ランダムな軸まわりに少し傾ける
+        const ax = rnd(-1, 1), az = rnd(-1, 1), al = Math.hypot(ax, az) || 1, ang = rnd(0, 0.45);
+        const yaw = rnd(0, Math.PI);
+        const sa = Math.sin(ang / 2), sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2);
+        const qa = { x: (ax / al) * sa, y: 0, z: (az / al) * sa, w: Math.cos(ang / 2) };
+        // qa * qyaw
+        const rot = { x: qa.x * cy + qa.z * sy, y: qa.w * sy, z: qa.z * cy - qa.x * sy, w: qa.w * cy };
+        const c = makeCoin(x, 0.6 + i * 0.32, z, { rot });
+        c.body.setAngvel({ x: rnd(-2, 2), y: rnd(-3, 3), z: rnd(-2, 2) }, true);
       }
+      for (let s = 0; s < 36; s++) step();
     }
+    for (let s = 0; s < settleSec / C.DT; s++) step();
+    hooks.payout = saved;
+    sim.stats.payouts = 0;
+    sim.impacts.length = 0;
   };
 
   // ---------- タワー ----------
