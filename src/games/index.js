@@ -25,4 +25,5 @@ export const games = [
   { id: 'idle', title: 'Idle Cookie', desc: '放置クッキー。タップで焼いて、買い足して毎秒アップ', emoji: '🍪', color: '#f4a261', load: () => import('./Idle.svelte') },
   { id: 'mastermind', title: 'Mastermind', desc: '6色4つの並びを10回以内に推理', emoji: '🧠', color: '#a0b4ff', load: () => import('./Mastermind.svelte') },
   { id: 'bomb', title: 'Whack Bomb', desc: '🐹を叩いて💣は避ける45秒もぐらたたき', emoji: '🐹', color: '#6ee7a0', load: () => import('./Bomb.svelte') },
+  { id: 'driving', title: '教習所ドライブ', desc: 'ローポリ3Dで教習所内を自由に走る。乗用車・バイク・トラック、運転席/後方/真上視点', emoji: '🚗', color: '#7cc4ff', load: () => import('./Driving.svelte') },
 ];

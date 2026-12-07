@@ -2,11 +2,18 @@
   "name": "minigames",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite", "build": "vite build", "preview": "vite preview" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "svelte": "^5.60.2",
     "vite": "^8.4.1",
     "vite-plugin-pwa": "^2.0.0"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }
