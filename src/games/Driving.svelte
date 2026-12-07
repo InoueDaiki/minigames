@@ -8,6 +8,7 @@
   let root, canvas;
   let speed = $state(0);
   let hits = $state(0);
+  let area = $state('発着点');
   let view = $state(0); // 0 運転席 / 1 少し高い所 / 2 真上
   let vehicleId = $state('car');
   let steerUI = 0, throttleUI = 0, pressed = $state({ l: false, r: false, g: false, b: false });
@@ -20,12 +21,13 @@
 
   // 車両スペック（m, m/s）
   const SPEC = {
-    car:   { L: 2.6, max: 17, acc: 6.5, brake: 14, steer: 0.55, fall: 14, eye: [-0.4, 1.25, 0.15], dist: 9, r: 0.95, off: [-1.3, 0, 1.4] },
+    car:   { L: 2.6, max: 17, acc: 6.5, brake: 14, steer: 0.6, fall: 14, eye: [-0.4, 1.25, 0.15], dist: 9, r: 0.9, off: [-1.3, 0, 1.3] },
     bike:  { L: 1.3, max: 21, acc: 8.5, brake: 12, steer: 0.75, fall: 10, eye: [0, 1.55, 0.1], dist: 6.5, r: 0.45, off: [-0.7, 0, 0.7] },
-    truck: { L: 4.2, max: 13, acc: 3.6, brake: 9, steer: 0.5, fall: 12, eye: [-0.55, 2.35, 1.7], dist: 14, r: 1.3, off: [-2.2, 0, 2.2] },
+    truck: { L: 4.2, max: 13, acc: 3.6, brake: 9, steer: 0.6, fall: 12, eye: [-0.55, 2.35, 1.7], dist: 14, r: 1.2, off: [-2.2, -1.1, 0, 1.1, 2.2] },
   };
 
   const BOUND = { x: 108, z: 66 };
+  const ROAD_Y = 0.06;
   const flat = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, flatShading: true, ...o });
 
   onMount(() => {
@@ -34,136 +36,339 @@
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x9fd8ff);
     scene.fog = new THREE.Fog(0x9fd8ff, 80, 260);
-    const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 400);
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 600);
     camera.rotation.order = 'YXZ';
     scene.add(new THREE.HemisphereLight(0xffffff, 0x6a8a55, 1.5));
     const sun = new THREE.DirectionalLight(0xfff2d6, 2.0);
     sun.position.set(60, 100, 40);
     scene.add(sun);
 
-    // ---------- ユーティリティ ----------
     const box = (w, h, d, c, x = 0, y = 0, z = 0, parent) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), flat(c));
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof c === 'number' ? flat(c) : c);
       m.position.set(x, y, z);
       parent?.add(m);
       return m;
     };
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const V3 = THREE.Vector3, M4 = THREE.Matrix4, Q = THREE.Quaternion, Y = new V3(0, 1, 0), one = new V3(1, 1, 1);
 
-    // ---------- コース（実在の教習所の航空写真を参考） ----------
-    // 外周路 + 島状の植え込み(S字/クランク) + 横断歩道 + 信号。x:-100..95, z:-56..54 がアスファルト
-    const obstacles = []; // {x,z,hx,hz} (AABB) / {x,z,r}
-    const roads = [{ x: -2.5, z: -1, w: 195, d: 110 }];
-    const G = new THREE.Mesh(new THREE.PlaneGeometry(BOUND.x * 2 + 120, BOUND.z * 2 + 120), flat(0x7a8f4e));
-    G.rotation.x = -Math.PI / 2;
-    scene.add(G);
-    const lot = new THREE.Mesh(new THREE.BoxGeometry(195, 0.06, 110), flat(0x6d6f78));
-    lot.position.set(-2.5, 0.03, -1);
-    scene.add(lot);
-    const V3 = THREE.Vector3, M4 = THREE.Matrix4, Q = THREE.Quaternion;
-    const Y = new V3(0, 1, 0);
+    // =====================================================================
+    // コース: 走れるのは「道路」だけ。道路以外の敷地は縁石で囲まれた植え込み。
+    //   外周路 / 構内道路（信号交差点・一時停止）/ S字 / クランク / 縦列駐車 /
+    //   方向転換 / 坂道 / 踏切 / 車庫入れ / 急制動の直線 / 発着点
+    // 敷地: x -100..95, z -56..54（+z が南）
+    // =====================================================================
+    const shapes = []; // {k:'r',x0,z0,x1,z1,g} / {k:'c',ax,az,bx,bz,hw,g}
+    let gid = 0;
+    const rect = (x0, z0, x1, z1, o = {}) => {
+      const s = { k: 'r', x0: Math.min(x0, x1), z0: Math.min(z0, z1), x1: Math.max(x0, x1), z1: Math.max(z0, z1), g: gid++, draw: o.draw !== false };
+      shapes.push(s); return s;
+    };
+    // 中心線つきの2車線道路（矩形）
+    const centerLines = [];
+    const street = (x0, z0, x1, z1, hw, o) => {
+      const s = x0 === x1 ? rect(x0 - hw, z0, x1 + hw, z1, o) : rect(x0, z0 - hw, x1, z1 + hw, o);
+      centerLines.push({ pts: [[x0, z0], [x1, z1]], g: s.g });
+      return s;
+    };
+    const path = (pts, hw, smooth, center) => {
+      const g = gid++;
+      let p = pts;
+      if (smooth) {
+        const c = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new V3(x, 0, z)));
+        p = c.getSpacedPoints(Math.ceil(c.getLength() / 1.2)).map((v) => [v.x, v.z]);
+      }
+      const segs = [];
+      for (let i = 0; i < p.length - 1; i++) {
+        const s = { k: 'c', ax: p[i][0], az: p[i][1], bx: p[i + 1][0], bz: p[i + 1][1], hw, g };
+        shapes.push(s); segs.push(s);
+      }
+      if (center) centerLines.push({ pts: p, g });
+      return { g, segs, pts: p, hw };
+    };
+    const sdShape = (s, x, z) => {
+      if (s.k === 'r') {
+        const dx = Math.max(s.x0 - x, x - s.x1), dz = Math.max(s.z0 - z, z - s.z1);
+        return Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) + Math.min(Math.max(dx, dz), 0);
+      }
+      const vx = s.bx - s.ax, vz = s.bz - s.az, wx = x - s.ax, wz = z - s.az;
+      const t = Math.max(0, Math.min(1, (wx * vx + wz * vz) / (vx * vx + vz * vz || 1)));
+      return Math.hypot(wx - vx * t, wz - vz * t) - s.hw;
+    };
+    // 道路の符号付き距離（負=道路の中）
+    const sdf = (x, z, skipG = -1) => {
+      let d = 1e9;
+      for (const s of shapes) if (s.g !== skipG) { const v = sdShape(s, x, z); if (v < d) d = v; }
+      return d;
+    };
+    const inGroup = (grp, x, z) => shapes.some((s) => grp.includes(s.g) && sdShape(s, x, z) < 0);
 
-    // 白線
-    const segs = [];
-    const seg = (x1, z1, x2, z2, w = 0.18) => segs.push([(x1 + x2) / 2, (z1 + z2) / 2, Math.atan2(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1), w]);
-    const poly = (pts, closed) => { for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) seg(...pts[i], ...pts[(i + 1) % pts.length]); };
-    const rr = (x0, z0, x1, z1, r, n = 7) => {
+    // 角の丸い長方形の中心線
+    const rr = (x0, z0, x1, z1, r, n = 8) => {
       const pts = [];
       for (const [cx, cz, a0] of [[x1 - r, z0 + r, -Math.PI / 2], [x1 - r, z1 - r, 0], [x0 + r, z1 - r, Math.PI / 2], [x0 + r, z0 + r, Math.PI]])
         for (let i = 0; i <= n; i++) { const a = a0 + (i / n) * (Math.PI / 2); pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]); }
+      pts.push(pts[0]);
       return pts;
     };
-    const zebra = (cx, z0, z1) => { for (let z = z0; z <= z1; z += 1) seg(cx - 1.8, z, cx + 1.8, z, 0.5); };
-    poly(rr(-90, -46, 62, 50, 12), true);
-    for (const l of [[-78, 16, -22, 16], [0, 17, 49, 17], [-68, -14, -31, -14], [-9, -23, -9, -4], [-44, 45.5, 8, 45.5], [30, 45.5, 53, 45.5],
-      [77, -40, 77, 38], [70, -36, 70, 34], [-17, -35, -9, -35], [-9, -35, -9, -25], [-18, 25, -9, 25], [-9, 25, -9, 38], [-4, 6, 4, 6], [-4, -6, -4, 6]])
-      seg(...l);
-    zebra(-90, 2, 8); zebra(-21.5, 10, 23); zebra(-1.5, 10, 23);
-    const white = flat(0xffffff);
+
+    // --- 外周路（2車線, 幅8m）
+    const loop = path(rr(-85, -41, 57, 45, 14), 4, false, true);
+    // --- 構内道路（幅7m）
+    const stA = street(-12, -41, -12, 45, 3.5);  // 南北の幹線
+    const stB = street(-85, 16, 57, 16, 3.5);    // 東西の幹線
+    const stC = street(-85, -14, -12, -14, 3.5); // 西の東西道路 → 一時停止で幹線へ
+    const stD = street(22, -41, 22, 16, 3.5, { draw: false }); // 坂道のある南北道路
+    const stE = street(22, -14, 57, -14, 3.5);   // 踏切のある東西道路
+    // --- 急制動の直線（外周の東側）
+    const brakeLane = rect(70.5, -45, 77.5, 49);
+    const bkN = rect(48, -45, 77.5, -37), bkS = rect(48, 41, 77.5, 49);
+    // --- 発着点
+    const startArea = rect(-99, -32, -88, 8);
+    // --- S字（幅5.2m）: 西の道路(C) → 外周の北側へ抜ける
+    const sCurve = path([[-72, -15], [-72, -22], [-66, -29.5], [-57, -30], [-50, -24], [-42, -21], [-34, -26], [-29, -33], [-29, -39]], 2.6, true);
+    // --- クランク（幅5.6m）: 幹線(B) → 外周の南側へ抜ける
+    const crankPts = [[-72, 17], [-72, 27], [-58, 27], [-58, 35], [-44, 35], [-44, 42.5]];
+    const crank = crankPts.slice(0, -1).map((p, i) => rect(p[0] - 2.8, p[1] - 2.8, crankPts[i + 1][0] + 2.8 * Math.sign(crankPts[i + 1][0] - p[0] || 1), crankPts[i + 1][1] + 2.8 * Math.sign(crankPts[i + 1][1] - p[1] || 1)));
+    const crankG = crank.map((s) => s.g);
+    // --- 縦列駐車の待避スペース（幹線Bの南側）
+    const parallel = rect(-40, 19, -18, 22.8);
+    // --- 方向転換（幹線Aの東側に袋小路）
+    const turnPocket = rect(-9, -31, 2, -24.5);
+    // --- 車庫入れ（幹線Bから入る広場 + 6つの車庫）
+    const garageDrive = rect(14, 19, 22, 23.5);
+    const garagePad = rect(-2, 23, 46, 31.5);
+    const garages = [0, 1, 2, 3, 4, 5].map((i) => rect(1 + i * 7.6, 31, 4.6 + i * 7.6, 37.5));
+    const garageG = [garageDrive, garagePad, ...garages].map((s) => s.g);
+
+    // 坂道の高さ（道路Dの一部, z -34..-6）
+    const RAMP = { x0: 18.5, x1: 25.5 };
+    const heightAt = (x, z) => {
+      if (x < RAMP.x0 - 0.01 || x > RAMP.x1 + 0.01) return 0;
+      if (z <= -6 && z > -16) return (-6 - z) * 0.2;
+      if (z <= -16 && z >= -24) return 2;
+      if (z < -24 && z >= -34) return (z + 34) * 0.2;
+      return 0;
+    };
+
+    // ---- 地面 ----
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(BOUND.x * 2 + 160, BOUND.z * 2 + 160), flat(0x7a8f4e));
+    ground.rotation.x = -Math.PI / 2; scene.add(ground);
+    box(195, 0.04, 110, 0x8c7f4f, -2.5, 0.0, -1, scene); // 植え込み（枯れ草）
+    const ASPH = flat(0x6a6c74);
+    for (const s of shapes) if (s.k === 'r' && s.draw) box(s.x1 - s.x0, 0.04, s.z1 - s.z0, ASPH, (s.x0 + s.x1) / 2, ROAD_Y - 0.02, (s.z0 + s.z1) / 2, scene);
     {
-      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.02, 1), white, segs.length);
+      const cs = shapes.filter((s) => s.k === 'c');
+      const segM = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.04, 1), ASPH, cs.length);
+      const jM = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 0.04, 16), ASPH, cs.length);
       const m = new M4(), q = new Q();
-      segs.forEach((s, i) => { q.setFromAxisAngle(Y, s[2]); m.compose(new V3(s[0], 0.07, s[1]), q, new V3(s[4], 1, s[3])); im.setMatrixAt(i, m); });
+      cs.forEach((s, i) => {
+        const len = Math.hypot(s.bx - s.ax, s.bz - s.az);
+        q.setFromAxisAngle(Y, Math.atan2(s.bx - s.ax, s.bz - s.az));
+        m.compose(new V3((s.ax + s.bx) / 2, ROAD_Y - 0.02, (s.az + s.bz) / 2), q, new V3(s.hw * 2, 1, len)); segM.setMatrixAt(i, m);
+        m.compose(new V3(s.bx, ROAD_Y - 0.021, s.bz), q, new V3(s.hw, 1, s.hw)); jM.setMatrixAt(i, m);
+      });
+      scene.add(segM, jM);
+    }
+    // 道路D（坂道以外）と坂道
+    box(7, 0.04, 7, ASPH, 22, ROAD_Y - 0.02, -37.5, scene);
+    box(7, 0.04, 22, ASPH, 22, ROAD_Y - 0.02, 5, scene);
+    {
+      const sh = new THREE.Shape([[-6, 0], [-16, 2], [-24, 2], [-34, 0]].map(([a, b]) => new THREE.Vector2(a, b)));
+      const ramp = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 7, bevelEnabled: false }), ASPH);
+      ramp.rotation.y = -Math.PI / 2; ramp.position.set(RAMP.x1, ROAD_Y, 0);
+      scene.add(ramp);
+    }
+
+    // ---- 白線・縁石 ----
+    const lines = []; // [x,y,z,ang,len,w,color]
+    const seg = (x1, z1, x2, z2, w = 0.15, color = 0xffffff) => {
+      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, h = heightAt(mx, mz);
+      lines.push([mx, ROAD_Y + 0.015 + h + (h ? 0.1 : 0), mz, Math.atan2(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1), w, color]);
+    };
+    // 中央の破線（交差点の中は引かない）
+    for (const cl of centerLines) {
+      const p = cl.pts;
+      for (let i = 0; i < p.length - 1; i++) {
+        const [ax, az] = p[i], [bx, bz] = p[i + 1], len = Math.hypot(bx - ax, bz - az);
+        for (let s = 0; s < len; s += 5) {
+          const t0 = s / len, t1 = Math.min(1, (s + 2.5) / len);
+          const x = ax + (bx - ax) * (t0 + t1) / 2, z = az + (bz - az) * (t0 + t1) / 2;
+          if (sdf(x, z, cl.g) < 0.8) continue;
+          seg(ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1);
+        }
+      }
+    }
+    // 道路の縁を一周サンプリングして、外が植え込みなら縁石と外側線を置く
+    const curbs = [];
+    const edge = (ax, az, bx, bz, nx, nz) => {
+      const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 0.9));
+      const ang = Math.atan2(bx - ax, bz - az);
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+        if (sdf(x + nx * 0.3, z + nz * 0.3) <= 0.05 || sdf(x - nx * 0.3, z - nz * 0.3) > 0) continue;
+        curbs.push([x + nx * 0.15, z + nz * 0.15, ang, len / n, heightAt(x - nx * 0.3, z - nz * 0.3)]);
+        if (Math.abs(heightAt(x - nx, z - nz)) < 1e-6) seg(x - nx * 0.45 - (bx - ax) / n * 0.45, z - nz * 0.45 - (bz - az) / n * 0.45, x - nx * 0.45 + (bx - ax) / n * 0.45, z - nz * 0.45 + (bz - az) / n * 0.45, 0.12);
+      }
+    };
+    for (const s of shapes) {
+      if (s.k === 'r') {
+        edge(s.x0, s.z0, s.x1, s.z0, 0, -1); edge(s.x1, s.z0, s.x1, s.z1, 1, 0);
+        edge(s.x1, s.z1, s.x0, s.z1, 0, 1); edge(s.x0, s.z1, s.x0, s.z0, -1, 0);
+      } else {
+        const L = Math.hypot(s.bx - s.ax, s.bz - s.az), px = -(s.bz - s.az) / L, pz = (s.bx - s.ax) / L;
+        for (const sg of [1, -1]) edge(s.ax + px * s.hw * sg, s.az + pz * s.hw * sg, s.bx + px * s.hw * sg, s.bz + pz * s.hw * sg, px * sg, pz * sg);
+      }
+    }
+    {
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.3, 1), flat(0xffffff), curbs.length);
+      const m = new M4(), q = new Q(), col = new THREE.Color();
+      curbs.forEach((c, i) => {
+        q.setFromAxisAngle(Y, c[2]); m.compose(new V3(c[0], 0.15 + c[4], c[1]), q, new V3(1, 1, c[3] * 0.98)); im.setMatrixAt(i, m);
+        im.setColorAt(i, col.setHex(i % 2 ? 0xd9d6cc : 0xbdb9ae));
+      });
+      scene.add(im);
+    }
+    // 停止線・横断歩道など（左側通行: 進行方向の左車線だけに停止線）
+    const stopX = (x, z0, z1) => seg(x, z0, x, z1, 0.45);
+    const stopZ = (z, x0, x1) => seg(x0, z, x1, z, 0.45);
+    const zebraX = (cx, z0, z1) => { for (let z = z0 + 0.5; z < z1; z += 1) seg(cx - 1.5, z, cx + 1.5, z, 0.45); };
+    const zebraZ = (cz, x0, x1) => { for (let x = x0 + 0.5; x < x1; x += 1) seg(x, cz - 1.5, x, cz + 1.5, 0.45); };
+    // 信号交差点 (-12, 16)
+    zebraX(-19, 12.5, 19.5); zebraX(-5, 12.5, 19.5); zebraZ(9, -15.5, -8.5); zebraZ(23, -15.5, -8.5);
+    stopX(-21.3, 12.5, 16); stopX(-2.7, 16, 19.5); stopZ(6.7, -12, -8.5); stopZ(25.3, -15.5, -12);
+    // 一時停止（道路C→幹線A、道路D→幹線B、S字/クランクの出口、方向転換）
+    stopX(-17, -17.5, -14); stopZ(11.5, 22, 25.5); stopX(52.5, -17.5, -14);
+    // 踏切の停止線と線路
+    stopX(34, -17.5, -14); stopX(46, -14, -10.5);
+    // 縦列駐車の枠
+    seg(-34, 19.6, -34, 22.6, 0.12); seg(-24, 19.6, -24, 22.6, 0.12);
+    // 急制動: 制動開始のライン と 停止目標
+    stopZ(0, 70.5, 77.5); seg(70.8, 11, 77.2, 11, 0.3, 0xffd23f);
+    // 発着点の駐車枠
+    for (const z of [-30, -24, -18, -12]) seg(-99, z, -93, z, 0.12);
+    {
+      const geo = new THREE.BoxGeometry(1, 0.02, 1), byColor = new Map();
+      for (const l of lines) (byColor.get(l[6]) || byColor.set(l[6], []).get(l[6])).push(l);
+      for (const [c, list] of byColor) {
+        const im = new THREE.InstancedMesh(geo, flat(c), list.length), m = new M4(), q = new Q();
+        list.forEach((l, i) => { q.setFromAxisAngle(Y, l[3]); m.compose(new V3(l[0], l[1], l[2]), q, new V3(l[5], 1, l[4])); im.setMatrixAt(i, m); });
+        scene.add(im);
+      }
+    }
+    // 線路（踏切）
+    for (const dx of [-0.75, 0.75]) box(0.15, 0.12, 50, 0x8a8f99, 40 + dx, 0.1, -12.5, scene);
+    {
+      const sl = [];
+      for (let z = -37; z <= 12; z += 1.2) sl.push(z);
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.08, 0.35), flat(0x6b4d33), sl.length), m = new M4(), q = new Q();
+      sl.forEach((z, i) => { m.compose(new V3(40, 0.06, z), q, one); im.setMatrixAt(i, m); });
       scene.add(im);
     }
 
-    // 島（縁石つき植え込み）: 円を連ねて衝突も作る
-    const discs = [];
-    const island = (pts, r, smooth = true) => {
-      const v = pts.map((p) => new V3(p[0], 0, p[1]));
-      let list;
-      if (smooth && v.length > 2) list = new THREE.CatmullRomCurve3(v).getSpacedPoints(Math.ceil(new THREE.CatmullRomCurve3(v).getLength() / (r * 0.6)));
-      else {
-        list = [];
-        for (let i = 0; i < v.length - 1; i++) { const n = Math.max(1, Math.ceil(v[i].distanceTo(v[i + 1]) / (r * 0.6))); for (let k = 0; k < n; k++) list.push(v[i].clone().lerp(v[i + 1], k / n)); }
-        list.push(v[v.length - 1]);
-      }
-      for (const p of list) { discs.push({ x: p.x, z: p.z, r }); obstacles.push({ x: p.x, z: p.z, r: r * 0.95 }); }
-    };
-    // 左上 S字
-    island([[-70, -34], [-68, -24]], 4.5);
-    island([[-52, -38], [-42, -39], [-32, -36], [-24, -31], [-20, -24]], 4);
-    island([[-40, -27], [-34, -23], [-28, -22]], 3.2);
-    // 左中 S字
-    island([[-80, -3], [-80, 6]], 4.5);
-    island([[-65, -7], [-52, -7], [-45, -3], [-35, -3], [-32, -6]], 3);
-    island([[-60, 5], [-48, 7], [-36, 5], [-27, 1], [-19, -3]], 4);
-    // 左下 クランク
-    island([[-80, 24], [-80, 32], [-72, 36], [-62, 37]], 4, true);
-    island([[-68, 23], [-52, 23], [-52, 37]], 2.6, false);
-    island([[-47, 31], [-34, 31], [-34, 38]], 2.6, false);
-    island([[-22, 26], [-22, 37]], 3.5);
-    // 中央右 クランク
-    island([[-3, -33], [-3, -3]], 3, false);
-    island([[3, -22], [24, -22]], 2.6, false);
-    island([[18, -33], [24, -33], [24, -22]], 2.2, false);
-    island([[34, -30], [34, -3], [54, -3]], 3, false);
-    island([[44, -31], [55, -25], [55, -12], [46, -12]], 3, true);
-    // 右下 S字
-    island([[-2, 25], [-2, 35]], 4);
-    island([[11, 24], [20, 25], [28, 27], [33, 32]], 3);
-    island([[24, 36], [32, 37]], 3);
-    island([[40, 24], [50, 30]], 3.5);
-    // 小島
-    island([[0, 7]], 2.5); island([[11, 7]], 2.5); island([[38, 7], [46, 7]], 2.5);
+    // ---- 障害物（道路上の物）と植え込み ----
+    const obstacles = []; // {x,z,hx,hz} / {x,z,r}
+    // 植え込みの低木
     {
-      const curb = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 0.3, 12), flat(0xc9c6bd), discs.length);
-      const fill = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 0.1, 12), flat(0x9a7b3e), discs.length);
-      const bush = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), flat(0xffffff), discs.length);
-      const m = new M4(), q = new Q(), col = new THREE.Color();
-      const tones = [0x9c7a38, 0x7f8f45, 0xb0803a, 0x6e7d3a];
-      discs.forEach((d, i) => {
-        m.compose(new V3(d.x, 0.15, d.z), q, new V3(d.r + 0.35, 1, d.r + 0.35)); curb.setMatrixAt(i, m);
-        m.compose(new V3(d.x, 0.32, d.z), q, new V3(d.r, 1, d.r)); fill.setMatrixAt(i, m);
-        const s = 0.7 + rnd() * 0.9;
-        m.compose(new V3(d.x + (rnd() - 0.5) * d.r, 0.5, d.z + (rnd() - 0.5) * d.r), q, new V3(s, s * 0.7, s)); bush.setMatrixAt(i, m);
-        bush.setColorAt(i, col.setHex(tones[(rnd() * 4) | 0]));
-      });
-      scene.add(curb, fill, bush);
+      const bushes = [];
+      for (let k = 0; k < 6000 && bushes.length < 420; k++) {
+        const x = -99 + rnd() * 193, z = -55 + rnd() * 108;
+        const d = sdf(x, z);
+        if (d < 1.6 || (Math.abs(x - 40) < 2.2 && z > -38 && z < 13)) continue;
+        bushes.push([x, z, Math.min(1.5, 0.5 + rnd() * (d - 1.2) * 0.5)]);
+      }
+      const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), flat(0xffffff), bushes.length);
+      const m = new M4(), q = new Q(), col = new THREE.Color(), tn = [0x9c7a38, 0x7f8f45, 0xb0803a, 0x5f7d3a, 0x8a6b2f];
+      bushes.forEach(([x, z, s], i) => { m.compose(new V3(x, s * 0.4, z), q, new V3(s, s * 0.75, s)); im.setMatrixAt(i, m); im.setColorAt(i, col.setHex(tn[(rnd() * 5) | 0])); });
+      scene.add(im);
     }
+    // 外灯（植え込みの中）
+    for (const [x, z] of [[-78, -30], [-20, -30], [-78, 30], [-25, 33], [8, -36], [48, -30], [30, 3], [50, 36], [-30, 7], [65, -20], [65, 30]]) {
+      box(0.25, 9, 0.25, 0x666b73, x, 4.5, z, scene); box(1.4, 0.3, 0.5, 0xfff3b0, x, 9, z, scene);
+    }
+    // 信号機（交差点の四隅）
+    const lamps = [];
+    for (const [x, z, axis] of [[-16.5, 11.5, 'x'], [-7.5, 20.5, 'x'], [-7.5, 11.5, 'z'], [-16.5, 20.5, 'z']]) {
+      box(0.2, 4.5, 0.2, 0x333333, x, 2.25, z, scene);
+      box(0.5, 1.2, 0.5, 0x222222, x, 4.5, z, scene);
+      const mk = (c, dy) => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 6), new THREE.MeshBasicMaterial({ color: c })); l.position.set(x, 4.5 + dy, z); scene.add(l); return l; };
+      lamps.push({ g: mk(0x33ff66, 0.35), r: mk(0xff3b3b, -0.35), axis });
+    }
+    // 一時停止の標識（赤い逆三角）
+    const stopSign = (x, z) => {
+      box(0.12, 2.6, 0.12, 0x888888, x, 1.3, z, scene);
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.08, 3), flat(0xe0322f));
+      t.rotation.set(Math.PI / 2, 0, Math.PI / 2); t.position.set(x, 2.8, z); scene.add(t);
+      const t2 = t.clone(); t2.rotation.y = Math.PI / 2; scene.add(t2);
+    };
+    stopSign(-17.8, -18.5); stopSign(26.5, 11); stopSign(53, -18.5);
+    // 踏切（遮断機と警報灯）
+    const gates = [], xingLamps = [];
+    const gate = (px, pz, dz) => {
+      box(0.25, 3.2, 0.25, 0xeeeeee, px, 1.6, pz, scene);
+      for (const s of [1, -1]) { const b = box(1.6, 0.15, 0.08, 0xffffff, px, 2.9, pz, scene); b.rotation.z = (s * Math.PI) / 4; }
+      for (const dy of [0, 0]) {}
+      const l1 = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), new THREE.MeshBasicMaterial({ color: 0x441111 }));
+      const l2 = l1.clone(); l2.material = l1.material.clone();
+      l1.position.set(px, 2.3, pz - 0.35); l2.position.set(px, 2.3, pz + 0.35); scene.add(l1, l2); xingLamps.push(l1, l2);
+      const pivot = new THREE.Group(); pivot.position.set(px, 1.1, pz);
+      for (let i = 0; i < 4; i++) box(0.12, 0.12, 1, i % 2 ? 0x222222 : 0xffd23f, 0, 0, dz * (i + 0.5), pivot);
+      scene.add(pivot);
+      gates.push({ pivot, dz, ob: { x: px, z: pz + dz * 2, hx: 0.2, hz: 2 } });
+    };
+    gate(35.5, -18, 1); gate(44.5, -10, -1);
+    // 縦列駐車のポール
+    for (const x of [-34, -24]) { box(0.2, 1.2, 0.2, 0xff7a2f, x, 0.6, 22.5, scene); obstacles.push({ x, z: 22.5, r: 0.15 }); }
 
-    // コーン（広場のスラローム）
+    // 案内看板（地上の看板 + 真上視点用のラベル）
+    const labels = [];
+    const label = (text, x, z, ry = 0) => {
+      const c = document.createElement('canvas'); c.width = 320; c.height = 110;
+      const g = c.getContext('2d');
+      g.fillStyle = '#1d5fc4'; g.fillRect(0, 0, 320, 110); g.strokeStyle = '#fff'; g.lineWidth = 7; g.strokeRect(7, 7, 306, 96);
+      g.fillStyle = '#fff'; let fs = 60; g.font = `bold ${fs}px sans-serif`;
+      while (g.measureText(text).width > 280) g.font = `bold ${(fs -= 4)}px sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 160, 58);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: tex });
+      const grp = new THREE.Group();
+      for (const r of [0, Math.PI]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.1), mat); p.position.y = 2.4; p.rotation.y = r; grp.add(p); }
+      box(0.1, 2.4, 0.1, 0x888888, -1.2, 1.2, 0, grp); box(0.1, 2.4, 0.1, 0x888888, 1.2, 1.2, 0, grp);
+      grp.position.set(x, 0, z); grp.rotation.y = ry; scene.add(grp);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+      sp.scale.set(11, 3.8, 1); sp.position.set(x, 4, z); sp.renderOrder = 10; sp.visible = false; scene.add(sp);
+      labels.push(sp);
+    };
+    label('S字', -77, -18); label('クランク', -77, 21); label('縦列駐車', -29, 25.5);
+    label('方向転換', 6, -28, Math.PI / 2); label('坂道', 15, -20, Math.PI / 2); label('踏切', 31, -20.5);
+    label('車庫入れ', -5, 34, Math.PI / 2); label('急制動', 66, -6, Math.PI / 2); label('発着点', -94, -36);
+    label('信号交差点', -24, 9);
+
+    // 発着点に停めてある教習車（あとで車両モデルから作る）
+    const parkedSpots = [[-96, -27], [-96, -21], [-96, -15]];
+    for (const [x, z] of parkedSpots) obstacles.push({ x, z, hx: 2.2, hz: 1 });
+
+    // コーン（急制動の開始位置 / 方向転換の奥）
     const cones = [];
     const coneAt = (x, z) => cones.push({ x, z, down: false });
-    for (let i = 0; i < 6; i++) coneAt(12 + i * 7, 11.5);
-    coneAt(-80, -22); coneAt(-80, -14);
+    coneAt(70.9, 0); coneAt(77.1, 0); coneAt(70.9, -2); coneAt(77.1, -2);
+    coneAt(1.5, -30.5); coneAt(1.5, -25);
     const coneGeo = new THREE.ConeGeometry(0.28, 0.75, 6); coneGeo.translate(0, 0.375, 0);
     const coneMesh = new THREE.InstancedMesh(coneGeo, flat(0xff7a2f), cones.length);
-    scene.add(coneMesh);
-    const stripeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.22, 0.14, 6).translate(0, 0.4, 0), white, cones.length);
-    scene.add(stripeMesh);
-    const cm = new M4(), cq = new Q(), cp = new V3(), one = new V3(1, 1, 1);
+    const stripeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.22, 0.14, 6).translate(0, 0.4, 0), flat(0xffffff), cones.length);
+    scene.add(coneMesh, stripeMesh);
+    const cm = new M4(), cq = new Q(), cp = new V3();
     function placeCone(c, i) {
       if (c.down) { cq.setFromEuler(new THREE.Euler(0, c.ry || 0, Math.PI / 2 * 0.95)); cp.set(c.x, 0.25, c.z); }
-      else { cq.identity(); cp.set(c.x, 0.06, c.z); }
+      else { cq.identity(); cp.set(c.x, ROAD_Y, c.z); }
       cm.compose(cp, cq, one);
       coneMesh.setMatrixAt(i, cm); stripeMesh.setMatrixAt(i, cm);
     }
     const resetCones = () => { cones.forEach((c, i) => { c.down = false; placeCone(c, i); }); coneMesh.instanceMatrix.needsUpdate = stripeMesh.instanceMatrix.needsUpdate = true; hits = 0; };
     resetCones();
 
-    // 建物・設備
+    // 建物（敷地の外）
     const building = (x, z, w, d, h, wall, roof) => {
       const g = new THREE.Group(); g.position.set(x, 0, z);
       box(w, h, d, wall, 0, h / 2, 0, g);
@@ -175,65 +380,52 @@
       }
       for (let i = -Math.floor(w / 6); i <= Math.floor(w / 6); i++) box(2.2, 2, 0.2, 0x7fc8ff, i * 5, h * 0.55, d / 2 + 0.05, g);
       scene.add(g);
-      obstacles.push({ x, z, hx: w / 2, hz: d / 2 });
     };
-    building(-88, -52, 16, 12, 9, 0xdfe9f2, 0x3f86c9);   // 青い屋根の校舎
-    building(-103, -10, 6, 36, 12, 0xe8e6e0, 0x8a8f99);  // 左のマンション
-    const solid = (x, z, w, d, h, c) => { box(w, h, d, c, x, h / 2, z, scene); obstacles.push({ x, z, hx: w / 2, hz: d / 2 }); };
-    solid(-46, 21, 12, 4.2, 3.2, 0xeef0f2);   // 路上の白いトレーラー
-    solid(-35, 51.5, 12, 3, 3, 0xeef0f2);     // 白いコンテナ
-    solid(24, -13, 2, 2, 3, 0xd94a4a);        // 赤いブース
-    box(3, 3, 3, 0x4f90c9, -70, 1.5, -24, scene);  // 島の上の小屋(青)
-    // タイヤの壁
+    building(-78, -61, 34, 8, 9, 0xf3efe2, 0x3f86c9);   // 校舎
+    building(-104, 0, 6, 40, 12, 0xe8e6e0, 0x8a8f99);   // 隣のマンション
+    building(20, 60, 40, 8, 5, 0xe7e1f5, 0x6a5ca8);
+    // 敷地外の木
     {
-      const tires = [];
-      for (let x = -99.5; x < -44; x += 1.1) for (let z = 46; z < 53; z += 1.1) tires.push([x, z]);
-      const im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.48, 0.48, 0.6, 8), flat(0x3a4a3d), tires.length);
-      const m = new M4(), q = new Q();
-      tires.forEach((t, i) => { m.compose(new V3(t[0], 0.3, t[1]), q, one); im.setMatrixAt(i, m); });
-      scene.add(im);
-      obstacles.push({ x: -72, z: 49.5, hx: 28, hz: 3.8 });
-    }
-    // 信号機と外灯
-    const lamps = [];
-    for (const [x, z, axis] of [[-16, 10, 'z'], [-6, 22, 'z'], [-6, 10, 'x'], [-16, 22, 'x']]) {
-      box(0.2, 4, 0.2, 0x333333, x, 2, z, scene);
-      box(0.5, 0.5, 0.5, 0x222222, x, 4.2, z, scene);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 4), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
-      lamp.position.set(x, 4.2, z); scene.add(lamp);
-      lamps.push({ lamp, axis });
-      obstacles.push({ x, z, r: 0.3 });
-    }
-    for (const [x, z] of [[-66, -39], [-14, -35], [45, -32], [-78, 8], [-3, 34], [52, 31]]) {
-      box(0.25, 9, 0.25, 0x666b73, x, 4.5, z, scene); box(1.4, 0.3, 0.5, 0xfff3b0, x, 9, z, scene);
-      obstacles.push({ x, z, r: 0.35 });
-    }
-    // 外周の茂み・木
-    {
-      const bushes = [];
-      for (let x = -75; x < 102; x += 3.2) bushes.push({ x: x + rnd() * 2, z: -58.5 - rnd() * 4, s: 1.6 + rnd() * 1.6 });
-      for (let z = -50; z < 56; z += 4) bushes.push({ x: 98 + rnd() * 5, z: z + rnd() * 2, s: 1.4 + rnd() * 1.4 });
-      const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), flat(0xffffff), bushes.length);
-      const m = new M4(), col = new THREE.Color(), q = new Q(), tn = [0x8a7a3a, 0x6f8a3f, 0xa57c35, 0x4f7f3a];
-      bushes.forEach((b, i) => { m.compose(new V3(b.x, b.s * 0.6, b.z), q, new V3(b.s, b.s * 0.8, b.s)); im.setMatrixAt(i, m); im.setColorAt(i, col.setHex(tn[(rnd() * 4) | 0])); obstacles.push({ x: b.x, z: b.z, r: b.s * 0.8 }); });
-      scene.add(im);
       const trees = [];
-      for (let i = 0; i < 40; i++) { const x = -100 + rnd() * 200, z = rnd() < 0.5 ? 58 + rnd() * 7 : -66 + rnd() * 5; if (!(Math.abs(z) > 57)) continue; trees.push({ x, z, s: 0.9 + rnd() * 0.7 }); }
+      for (let i = 0; i < 70; i++) {
+        const x = -106 + rnd() * 212, z = -64 + rnd() * 128;
+        if (x > -101 && x < 96 && z > -57 && z < 55) continue;
+        if (Math.abs(x + 78) < 19 && Math.abs(z + 61) < 6) continue;
+        if (Math.abs(x + 104) < 5 && Math.abs(z) < 22) continue;
+        if (Math.abs(x - 20) < 22 && Math.abs(z - 60) < 6) continue;
+        trees.push([x, z, 0.9 + rnd() * 0.7]);
+      }
       const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 5, 6).translate(0, 4.5, 0), flat(0x2f9e5a), trees.length);
       const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.4, 2, 5).translate(0, 1, 0), flat(0x8a5a35), trees.length);
-      trees.forEach((t, i) => { m.compose(new V3(t.x, 0, t.z), q, new V3(t.s, t.s, t.s)); crown.setMatrixAt(i, m); trunk.setMatrixAt(i, m); obstacles.push({ x: t.x, z: t.z, r: 0.5 * t.s }); });
+      const m = new M4(), q = new Q();
+      trees.forEach(([x, z, s], i) => { m.compose(new V3(x, 0, z), q, new V3(s, s, s)); crown.setMatrixAt(i, m); trunk.setMatrixAt(i, m); });
       scene.add(crown, trunk);
     }
     // フェンス
     const fenceMat = flat(0xbfc7d1);
-    for (const [x, z, w, d] of [[0, -BOUND.z, BOUND.x * 2, 0.3], [0, BOUND.z, BOUND.x * 2, 0.3], [-BOUND.x, 0, 0.3, BOUND.z * 2], [BOUND.x, 0, 0.3, BOUND.z * 2]]) {
-      const f = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), fenceMat); f.position.set(x, 0.8, z); scene.add(f);
-    }
+    for (const [x, z, w, d] of [[-2.5, -56.5, 196, 0.2], [-2.5, 54.5, 196, 0.2], [-100.5, -1, 0.2, 111], [95.5, -1, 0.2, 111]]) box(w, 1.8, d, fenceMat, x, 0.9, z, scene);
     // 雲
+    const clouds = [];
     for (let i = 0; i < 10; i++) {
       const c = new THREE.Mesh(new THREE.IcosahedronGeometry(8 + rnd() * 6, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }));
-      c.scale.set(1.8, 0.6, 1); c.position.set((rnd() - 0.5) * 400, 70 + rnd() * 20, (rnd() - 0.5) * 300); scene.add(c);
+      c.scale.set(1.8, 0.6, 1); c.position.set((rnd() - 0.5) * 400, 70 + rnd() * 20, (rnd() - 0.5) * 300); scene.add(c); clouds.push(c);
     }
+
+    // いまいるエリア名
+    const ZONES = [
+      ['信号交差点', (x, z) => x > -22 && x < -2 && z > 6 && z < 26],
+      ['S字', (x, z) => inGroup([sCurve.g], x, z)],
+      ['クランク', (x, z) => inGroup(crankG, x, z)],
+      ['縦列駐車', (x, z) => x > -40 && x < -18 && z > 12.5 && z < 23],
+      ['方向転換', (x, z) => inGroup([turnPocket.g], x, z)],
+      ['坂道', (x, z) => x > 18 && x < 26 && z > -35 && z < -5],
+      ['踏切', (x, z) => x > 33 && x < 47 && z > -18 && z < -10],
+      ['車庫入れ', (x, z) => inGroup(garageG, x, z)],
+      ['急制動', (x, z) => inGroup([brakeLane.g, bkN.g, bkS.g], x, z)],
+      ['発着点', (x, z) => inGroup([startArea.g], x, z)],
+      ['外周', (x, z) => inGroup([loop.g], x, z)],
+    ];
+    const areaAt = (x, z) => (ZONES.find(([, f]) => f(x, z)) || ['構内道路'])[0];
 
     // ---------- 車両モデル ----------
     function wheel(r, w, parent, x, y, z) {
@@ -302,32 +494,33 @@
       return { root: tilt, lean, body, cockpit, wheels, bar: cockpit };
     }
     models.car = buildCar(); models.truck = buildTruck(); models.bike = buildBike();
+    for (const [x, z] of parkedSpots) {
+      const p = buildCar(); p.cockpit.visible = false; p.root.position.set(x, ROAD_Y, z); p.root.rotation.y = Math.PI / 2; scene.add(p.root);
+    }
     const vehicleGroup = new THREE.Group();
     scene.add(vehicleGroup);
-    Object.values(models).forEach((m) => { m.root.visible = false; vehicleGroup.add(m.root); });
+    Object.values(models).forEach((m) => { m.root.visible = false; m.root.rotation.order = 'YXZ'; vehicleGroup.add(m.root); });
 
     // ---------- 車両状態 ----------
-    const car = { x: -20, z: 47.5, th: Math.PI / 2, v: 0, steer: 0, lean: 0, id: 'car' };
+    const car = { x: -92, z: -4, y: 0, th: Math.PI / 2, v: 0, steer: 0, lean: 0, slope: 0, id: 'car', contact: false };
     const look = { yaw: 0, pitch: 0, dist: 1 };
-    const VIEW_DEF = [
-      () => ({ pitch: 0, dist: 1 }),
-      () => ({ pitch: 0.42, dist: 1 }),
-      () => ({ pitch: 1.5, dist: 1 }),
-    ];
-    function setView(v) { view = v; Object.assign(look, { yaw: 0 }, VIEW_DEF[v]()); }
+    const VIEW_DEF = [{ pitch: 0, dist: 1 }, { pitch: 0.42, dist: 1 }, { pitch: 1.5, dist: 1 }];
+    function setView(v) { view = v; Object.assign(look, { yaw: 0 }, VIEW_DEF[v]); labels.forEach((l) => (l.visible = v === 2)); clouds.forEach((c) => (c.visible = v !== 2)); }
     function setVehicle(id) {
       car.id = id; vehicleId = id; car.v = 0; car.steer = 0;
       Object.entries(models).forEach(([k, m]) => (m.root.visible = k === id));
       setView(view);
     }
+    function respawn() { Object.assign(car, { x: -92, z: -4, th: Math.PI / 2, v: 0, steer: 0 }); }
     setVehicle('car'); setView(0);
-    root.__setVehicle = setVehicle; root.__setView = setView; root.__resetCones = resetCones;
+    root.__setVehicle = setVehicle; root.__setView = setView; root.__resetCones = resetCones; root.__respawn = respawn; root.__dbg = { car, sdf };
 
     // ---------- 入力 ----------
     const keys = new Set();
     const kd = (e) => {
       keys.add(e.code);
       if (e.code === 'KeyV') setView((view + 1) % 3);
+      if (e.code === 'KeyR') respawn();
       if (e.code === 'Digit1') setVehicle('car'); if (e.code === 'Digit2') setVehicle('bike'); if (e.code === 'Digit3') setVehicle('truck');
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     };
@@ -351,69 +544,83 @@
     canvas.addEventListener('wheel', (e) => { look.dist = Math.min(6, Math.max(0.5, look.dist + e.deltaY * 0.001)); }, { passive: true });
 
     // ---------- 物理 ----------
-    const onRoad = (x, z) => roads.some((r) => Math.abs(x - r.x) <= r.w / 2 && Math.abs(z - r.z) <= r.d / 2);
+    let gateClosed = false;
     function collide(sp) {
       const fx = Math.sin(car.th), fz = Math.cos(car.th);
-      let hit = false;
+      let touched = false;
+      const dyn = gateClosed ? gates.map((g) => g.ob) : [];
       for (const o of sp.off) {
-        let cx = car.x + fx * o, cz = car.z + fz * o;
-        for (const ob of obstacles) {
-          let nx, nz, pen;
-          if (ob.r) {
-            const dx = cx - ob.x, dz = cz - ob.z, d = Math.hypot(dx, dz) || 1e-3, m = sp.r + ob.r;
-            if (d >= m) continue; nx = dx / d; nz = dz / d; pen = m - d;
-          } else {
-            const qx = Math.max(ob.x - ob.hx, Math.min(cx, ob.x + ob.hx)), qz = Math.max(ob.z - ob.hz, Math.min(cz, ob.z + ob.hz));
-            const dx = cx - qx, dz = cz - qz, d = Math.hypot(dx, dz);
-            if (d >= sp.r) continue;
-            if (d < 1e-4) { nx = 0; nz = 1; pen = sp.r; } else { nx = dx / d; nz = dz / d; pen = sp.r - d; }
+        for (let it = 0; it < 3; it++) {
+          const cx = car.x + fx * o, cz = car.z + fz * o;
+          let pen = 0, nx = 0, nz = 0;
+          // 縁石（道路の外）
+          const d = sdf(cx, cz);
+          if (d > -sp.r) {
+            const e = 0.05;
+            const gx = sdf(cx + e, cz) - sdf(cx - e, cz), gz = sdf(cx, cz + e) - sdf(cx, cz - e), gl = Math.hypot(gx, gz) || 1;
+            pen = d + sp.r; nx = -gx / gl; nz = -gz / gl;
           }
-          car.x += nx * pen; car.z += nz * pen; cx += nx * pen; cz += nz * pen;
-          hit = true;
+          for (const ob of [...obstacles, ...dyn]) {
+            let px, pz, p;
+            if (ob.r) {
+              const dx = cx - ob.x, dz = cz - ob.z, dd = Math.hypot(dx, dz) || 1e-3, m = sp.r + ob.r;
+              if (dd >= m) continue; px = dx / dd; pz = dz / dd; p = m - dd;
+            } else {
+              const qx = Math.max(ob.x - ob.hx, Math.min(cx, ob.x + ob.hx)), qz = Math.max(ob.z - ob.hz, Math.min(cz, ob.z + ob.hz));
+              const dx = cx - qx, dz = cz - qz, dd = Math.hypot(dx, dz);
+              if (dd >= sp.r) continue;
+              if (dd < 1e-4) { px = 0; pz = 1; p = sp.r; } else { px = dx / dd; pz = dz / dd; p = sp.r - dd; }
+            }
+            if (p > pen) { pen = p; nx = px; nz = pz; }
+          }
+          if (pen <= 0.001) break;
+          car.x += nx * pen; car.z += nz * pen; touched = true;
         }
         for (let i = 0; i < cones.length; i++) {
           const c = cones[i]; if (c.down) continue;
-          if (Math.hypot(cx - c.x, cz - c.z) < sp.r + 0.3) {
+          if (Math.hypot(car.x + fx * o - c.x, car.z + fz * o - c.z) < sp.r + 0.3) {
             c.down = true; c.ry = Math.atan2(fx, fz); hits++; placeCone(c, i);
             coneMesh.instanceMatrix.needsUpdate = stripeMesh.instanceMatrix.needsUpdate = true;
             car.v *= 0.9;
           }
         }
       }
-      if (hit) car.v *= 0.92;
-      const bx = BOUND.x - 1.5, bz = BOUND.z - 1.5;
-      if (Math.abs(car.x) > bx) { car.x = Math.sign(car.x) * bx; car.v *= 0.6; }
-      if (Math.abs(car.z) > bz) { car.z = Math.sign(car.z) * bz; car.v *= 0.6; }
+      if (touched) { car.v *= 0.9; if (!car.contact) hits++; }
+      car.contact = touched;
     }
+    let frame = 0;
     function step(dt) {
       const sp = SPEC[car.id];
       const kSteer = (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) - (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0);
       const kThr = (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) - (keys.has('ArrowDown') || keys.has('KeyS') || keys.has('Space') ? 1 : 0);
       const sIn = Math.max(-1, Math.min(1, kSteer + steerUI)), tIn = Math.max(-1, Math.min(1, kThr + throttleUI));
-      const maxV = sp.max * (onRoad(car.x, car.z) ? 1 : 0.55);
+      const maxV = sp.max;
+      const fx = Math.sin(car.th), fz = Math.cos(car.th);
+      car.slope = (heightAt(car.x + fx * 1.2, car.z + fz * 1.2) - heightAt(car.x - fx * 1.2, car.z - fz * 1.2)) / 2.4;
       let a;
       if (tIn > 0) a = sp.acc * Math.max(0, 1 - car.v / maxV) * tIn;
       else if (tIn < 0) a = car.v > 0.3 ? -sp.brake : car.v > -maxV * 0.3 ? -sp.acc * 0.6 : 0;
-      else a = -Math.sign(car.v) * Math.min(Math.abs(car.v) / dt, 1.8);
+      else a = -Math.sign(car.v) * Math.min(Math.abs(car.v) / dt, 1.5);
+      a -= 9.8 * car.slope; // 坂道: 何もしないと下がる
       car.v += a * dt;
-      if (car.v > maxV) car.v = Math.max(maxV, car.v - 10 * dt);
-      car.v = Math.max(-sp.max * 0.3, car.v);
+      car.v = Math.max(-sp.max * 0.3, Math.min(maxV, car.v));
       const tgt = (sIn * sp.steer) / (1 + Math.abs(car.v) / sp.fall);
       car.steer += (tgt - car.steer) * Math.min(1, dt * 5);
       const yawRate = (car.v / sp.L) * Math.tan(car.steer);
       car.th += yawRate * dt;
-      car.x += Math.sin(car.th) * car.v * dt; car.z += Math.cos(car.th) * car.v * dt;
+      car.x += fx * car.v * dt; car.z += fz * car.v * dt;
       collide(sp);
+      car.y = ROAD_Y + heightAt(car.x, car.z);
       car.lean += ((-yawRate * Math.abs(car.v) * 0.045) - car.lean) * Math.min(1, dt * 6);
-      car.yawRate = yawRate;
       speed = Math.round(Math.abs(car.v) * 3.6);
+      if (++frame % 10 === 0) area = areaAt(car.x, car.z);
     }
 
     // ---------- 描画 ----------
     function sync(t) {
       const m = models[car.id], sp = SPEC[car.id];
-      m.root.position.set(car.x, 0, car.z);
-      m.root.rotation.y = car.th;
+      m.root.position.set(car.x, car.y, car.z);
+      m.root.rotation.set(-Math.atan(car.slope), car.th, 0);
       m.body.visible = view !== 0; m.cockpit.visible = view === 0;
       if (m.lean) m.lean.rotation.z = Math.max(-0.6, Math.min(0.6, car.lean));
       for (const w of m.wheels) {
@@ -422,24 +629,35 @@
       }
       if (m.sw) m.sw.rotation.z = -car.steer * 4;
       if (m.bar) m.bar.rotation.y = car.steer * 0.8;
-      // 信号
-      const ph = Math.floor(t / 6000) % 2;
-      for (const l of lamps) l.lamp.material.color.set((l.axis === 'z') === (ph === 0) ? 0x33ff66 : 0xff3b3b);
+      // 信号: 12秒周期（青→黄→赤）
+      const ph = (t / 1000) % 24;
+      for (const l of lamps) {
+        const go = l.axis === 'x' ? ph < 10 : ph >= 12 && ph < 22;
+        const yellow = l.axis === 'x' ? ph >= 10 && ph < 12 : ph >= 22;
+        l.g.material.color.set(go ? 0x33ff66 : 0x1d3324);
+        l.r.material.color.set(go ? 0x3a1414 : yellow ? 0xffc21a : 0xff3b3b);
+      }
+      // 踏切: 30秒ごとに 警報 → 遮断機が下りる
+      const xp = (t / 1000) % 30, warn = xp > 20, blink = warn && Math.floor(t / 400) % 2;
+      gateClosed = xp > 22 && xp < 29;
+      xingLamps.forEach((l, i) => l.material.color.set(warn && (i % 2) === blink ? 0xff2a2a : 0x441111));
+      for (const g of gates) {
+        const target = gateClosed ? 0 : -g.dz * Math.PI * 0.47;
+        g.pivot.rotation.x += (target - g.pivot.rotation.x) * 0.06;
+      }
 
-      const f = new THREE.Vector3(Math.sin(car.th), 0, Math.cos(car.th));
       if (view === 0) {
         const [ex, ey, ez] = sp.eye;
         const sn = Math.sin(car.th), cs = Math.cos(car.th);
-        camera.position.set(car.x + ex * cs + ez * sn, ey, car.z - ex * sn + ez * cs);
-        camera.rotation.set(look.pitch, car.th + Math.PI + look.yaw, 0);
+        camera.position.set(car.x + ex * cs + ez * sn, car.y + ey + car.slope * ez, car.z - ex * sn + ez * cs);
+        camera.rotation.set(look.pitch + Math.atan(car.slope), car.th + Math.PI + look.yaw, 0);
         camera.fov = 75;
       } else {
         const dist = sp.dist * look.dist * (view === 2 ? 3.2 : 1);
-        const tx = car.x, ty = view === 2 ? 0 : 1.4, tz = car.z;
+        const tx = car.x, ty = car.y + (view === 2 ? 0 : 1.4), tz = car.z;
         const ang = car.th + Math.PI + look.yaw, cp = Math.cos(look.pitch), sp2 = Math.sin(look.pitch);
         camera.position.set(tx + Math.sin(ang) * dist * cp, ty + dist * sp2, tz + Math.cos(ang) * dist * cp);
         camera.lookAt(tx, ty, tz);
-        if (view === 2) camera.rotateZ(0);
         camera.fov = 60;
       }
       scene.fog.near = view === 2 ? 600 : 80; scene.fog.far = view === 2 ? 900 : 260;
@@ -452,12 +670,12 @@
     };
     resize(); addEventListener('resize', resize);
     let last = performance.now(), raf;
-    const loop = (t) => {
-      raf = requestAnimationFrame(loop);
+    const loopFn = (t) => {
+      raf = requestAnimationFrame(loopFn);
       const dt = Math.min(0.05, (t - last) / 1000); last = t;
       step(dt); sync(t); renderer.render(scene, camera);
     };
-    raf = requestAnimationFrame(loop);
+    raf = requestAnimationFrame(loopFn);
     return () => {
       cancelAnimationFrame(raf); removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('resize', resize);
       renderer.dispose();
@@ -483,7 +701,8 @@
   <div class="top">
     <a class="btn btn--icon" href="#/" aria-label="一覧へ戻る">←</a>
     <span class="pill">🛞 <b>{speed}</b> km/h</span>
-    <span class="pill">🔶 <b>{hits}</b></span>
+    <span class="pill">接触 <b>{hits}</b></span>
+    <span class="pill area">📍 <b>{area}</b></span>
     <button class="btn view" onclick={() => root.__setView((view + 1) % 3)}>👁 {VIEWS[view]}</button>
   </div>
 
@@ -493,7 +712,7 @@
         <span>{v.icon}</span><small>{v.name}</small>
       </button>
     {/each}
-    <button class="vbtn" onclick={() => root.__resetCones()} aria-label="コーンを戻す"><span>🔶</span><small>戻す</small></button>
+    <button class="vbtn" onclick={() => { root.__resetCones(); root.__respawn(); }} aria-label="発着点に戻る"><span>🏁</span><small>発着点へ</small></button>
   </div>
 
   <div class="pedals left">
@@ -504,7 +723,7 @@
     <button class="pad tall brake" class:on={pressed.b} {...B} aria-label="ブレーキ/後退">B</button>
     <button class="pad tall gas" class:on={pressed.g} {...Gp} aria-label="アクセル">▲</button>
   </div>
-  <p class="hint">画面をスワイプで視点移動 ・ キー: ←→↑↓ / V 視点 / 1-3 車種</p>
+  <p class="hint">画面をスワイプで視点移動 ・ キー: ←→↑↓ / V 視点 / 1-3 車種 / R 発着点</p>
 </div>
 
 <style>
