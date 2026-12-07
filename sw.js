@@ -1,7 +1,7 @@
 // ゲームを追加・更新したら VERSION を上げると、利用者側のキャッシュが更新されます
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = `minigames-${VERSION}`;
-const CORE = ['./', 'index.html', 'games.json', 'manifest.webmanifest',
+const CORE = ['./', 'index.html', 'games.json', 'manifest.webmanifest', 'ds.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {

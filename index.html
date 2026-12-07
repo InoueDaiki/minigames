@@ -3,36 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#14161f">
+<meta name="theme-color" content="#17143a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="ds.css">
 <title>Mini Games</title>
 <style>
-  :root{color-scheme:dark}
-  body{margin:0;background:#14161f;color:#eceef5;font-family:system-ui,sans-serif;padding:env(safe-area-inset-top) 16px 32px}
-  h1{font-size:1.4rem;margin:24px 0 4px}
-  p.sub{margin:0 0 20px;color:#8b90a5;font-size:.9rem}
-  #list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
-  a.card{display:block;background:#1f2230;border-radius:14px;padding:16px;text-decoration:none;color:inherit;border:1px solid #2b2f42}
-  a.card:active{transform:scale(.97)}
-  .e{font-size:2.2rem}.t{font-weight:600;margin-top:6px}.d{font-size:.8rem;color:#8b90a5;margin-top:4px}
-  #st{margin-top:24px;font-size:.8rem;color:#8b90a5}
+  .wrap { max-width: 720px; margin: 0 auto; }
+  .head { padding: var(--s-6) 0 var(--s-5); }
+  .head h1 { font-size: var(--fs-xl); font-weight: 900; line-height: 1.1; letter-spacing: -.01em; }
+  .head p { margin-top: var(--s-2); color: var(--text-dim); }
+  .list { display: grid; gap: var(--s-4); grid-template-columns: 1fr; }
+  @media (min-width: 600px) { .list { grid-template-columns: 1fr 1fr; } }
+  .foot { margin-top: var(--s-6); }
 </style>
 </head>
 <body>
-<h1>🎮 Mini Games</h1>
-<p class="sub">暇つぶし用の自作ミニゲーム集</p>
-<div id="list"></div>
-<div id="st"></div>
+<main class="wrap">
+  <div class="topbar"><span class="pill" id="st" hidden></span></div>
+  <header class="head">
+    <h1>Mini Games</h1>
+    <p>暇つぶし用の自作ミニゲーム集</p>
+  </header>
+  <div class="list" id="list"></div>
+</main>
 <script>
-fetch('games.json').then(r=>r.json()).then(gs=>{
-  list.innerHTML = gs.map(g=>`<a class="card" href="${g.path}"><div class="e">${g.emoji||'🎲'}</div><div class="t">${g.title}</div><div class="d">${g.desc||''}</div></a>`).join('');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+fetch('games.json').then(r => r.json()).then(gs => {
+  list.innerHTML = gs.map(g => `
+    <a class="cart" href="${esc(g.path)}" style="--accent:${esc(g.color || '#ffd23f')}">
+      <div class="cart__art" aria-hidden="true">${esc(g.emoji || '🎲')}</div>
+      <div class="cart__body">
+        <h2 class="cart__title">${esc(g.title)}</h2>
+        <p class="cart__desc">${esc(g.desc)}</p>
+      </div>
+    </a>`).join('');
 });
-if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
-    st.textContent='✈️ オフライン利用の準備OK';
-  }).catch(()=>{st.textContent='オフライン準備に失敗（HTTPS必須）'});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+    st.hidden = false; st.className = 'pill pill--ok'; st.textContent = 'オフラインで遊べます';
+  }).catch(() => {});
 }
 </script>
 </body>

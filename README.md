@@ -17,3 +17,7 @@ GitHub の Settings → Pages → Source を「Deploy from a branch」/ `main` /
 ## 機内で遊ぶには
 搭乗前に一度オンラインで開く（「オフライン利用の準備OK」と出ればキャッシュ済み）。
 iPhone: Safari → 共有 → ホーム画面に追加 / Android: Chrome → インストール。
+
+## デザインシステム
+`ds.css` に色・余白・角丸などのトークンと共通部品（`.btn` `.pill` `.cart` `.topbar`）がある。
+新しいゲームは `<link rel="stylesheet" href="../../ds.css">` を読み込み、`--accent` にゲーム固有色を指定する。`games.json` の `color` はカートリッジ色。
