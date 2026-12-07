@@ -1,25 +1,21 @@
 <script>
   import { onMount } from 'svelte';
+  import { ART } from './JankenJackpotArt.js';
 
   let { game } = $props();
 
   // ジャンケンマン ジャックポット（昭和〜平成のメダルゲーム風）
-  // 勝つとルーレットが回り、止まった数字×BET枚の払い出し。JP はためたジャックポット全額。
+  // 勝つとルーレットのランプが流れて止まり、その数字×BET枚の払い出し。
+  // 一番上の 50（JP バッジの真下）に止まると、ためたジャックポット全額。
   const KEY = 'jjp-state';
-  // 写真の並び（上=50 から時計回り）。一番上の 50 が JP バッジの真下＝ジャックポット
-  const SEGS = [50, 1, 10, 2, 7, 1, 5, 2, 10, 1, 7, 2, 5, 1, 4, 2];
-  const WEIGHTS = { 1: 55, 2: 25, 4: 8, 5: 6, 7: 3, 10: 2, 50: 0.4 };
+  // 実機写真から読んだ並び。12時の 50 から時計回り
+  const SEGS = [50, 1, 2, 7, 4, 2, 10, 1, 2, 7, 4, 2];
+  const WEIGHTS = { 1: 50, 2: 30, 4: 10, 7: 6, 10: 3, 50: 0.5 };
   const JP_BASE = 100, START = 50, SERVICE = 30;
   const NAMES = ['グー', 'チョキ', 'パー'];
 
-  // LED 風の手（ドット線）。0 グー / 1 チョキ / 2 パー
-  const HAND_PATHS = [
-    ['M26 52 Q26 36 42 36 L70 36 Q86 36 86 52 L86 72 Q86 92 66 92 L46 92 Q26 92 26 72 Z',
-     'M42 36 V58', 'M56 36 V58', 'M70 36 V58', 'M26 54 Q14 52 14 42 Q14 34 24 38'],
-    ['M28 62 Q28 54 36 54 L78 54 Q88 54 88 64 L88 78 Q88 94 70 94 L46 94 Q28 94 28 78 Z',
-     'M40 54 L28 14 Q26 8 32 7 Q38 6 41 12 L52 54', 'M56 54 L66 14 Q68 8 74 9 Q80 10 78 16 L68 54'],
-    ['M30 92 L30 62 L18 46 Q14 40 20 38 L32 48 L32 22 Q32 16 38 16 Q44 16 44 22 L44 42 L46 14 Q46 8 52 8 Q58 8 58 14 L58 42 L62 18 Q63 12 69 13 Q75 14 74 20 L70 46 L78 30 Q81 26 86 29 Q90 32 87 37 L74 62 L72 92 Z'],
-  ];
+  // 盤面は写真の切り出しと同じ 530x530 座標。ルーレット中心と半径も写真から測定
+  const CX = 264, CY = 305, R_OUT = 178, R_IN = 126, R_NUM = 152;
 
   const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })();
   let medals = $state(saved.medals ?? START);
@@ -27,11 +23,11 @@
   let best = $state(saved.best ?? START);
   let bet = $state(1);
   let phase = $state('idle');          // idle | spin | result | wheel
-  let shown = $state(2);               // 中央に表示している手
+  let shown = $state(2);               // 中央の LED に出している手
   let flash = $state(null);            // 'win' | 'lose' | 'draw'
   let msg = $state('メダルを入れて 手をえらんでね');
-  let rot = $state(0);
-  let hit = $state(-1);
+  let lamp = $state(-1);               // ルーレットで点いているランプ
+  let hit = $state(-1);                // 止まったマス
   let beacon = $state(false);
   let coins = $state([]);
   let gain = $state(0);
@@ -65,7 +61,7 @@
     if (phase !== 'idle') return;
     if (medals < bet) { msg = 'メダルが足りません'; return; }
     ac?.state === 'suspended' && ac.resume();
-    medals -= bet; pool += bet; phase = 'spin'; flash = null; hit = -1; gain = 0;
+    medals -= bet; pool += bet; phase = 'spin'; flash = null; hit = -1; lamp = -1; gain = 0;
     msg = 'ジャンケン…ポン！';
     beep(440, 0.06); beep(660, 0.06, 'square', 0.08);
     later(() => {
@@ -82,31 +78,40 @@
       } else {
         flash = 'win'; msg = 'かち！ ルーレットスタート'; jingle([523, 659, 784]);
         beacon = true;
-        later(spinWheel, 900);
+        later(roulette, 900);
       }
     }, 1000);
   }
 
-  function done() { phase = 'idle'; flash = null; save(); msg = medals < bet ? 'メダルがなくなりました' : 'つぎの手をえらんでね'; }
+  function done() { phase = 'idle'; flash = null; lamp = -1; save(); msg = medals < bet ? 'メダルがなくなりました' : 'つぎの手をえらんでね'; }
 
-  function spinWheel() {
+  // ランプが時計回りに流れ、だんだん遅くなって止まる
+  function roulette() {
     phase = 'wheel';
     const k = pickSeg();
-    const base = Math.ceil(rot / 360) * 360 + 360 * 5;
-    rot = base - k * 22.5 + (Math.random() * 12 - 6);
-    for (let i = 0; i < 28; i++) beep(300 + (i % 4) * 40, 0.03, 'triangle', i * 0.11, 0.035);
-    later(() => stop(k), 3700);
+    let pos = (Math.random() * 12) | 0;
+    const steps = 12 * 3 + ((k - pos + 12) % 12);
+    let n = 0;
+    const step = () => {
+      lamp = pos;
+      beep(520 + (pos % 2) * 90, 0.03, 'triangle', 0, 0.04);
+      if (n === steps) return later(() => stop(k), 350);
+      n++; pos = (pos + 1) % 12;
+      const p = n / steps;
+      later(step, 45 + 320 * p ** 3);
+    };
+    step();
   }
 
   function stop(k) {
-    hit = k;
+    hit = k; lamp = k;
     const v = SEGS[k], jp = k === 0;
     const win = jp ? pool : v * bet;
     medals += win; gain = win;
     if (jp) pool = JP_BASE;
     best = Math.max(best, medals);
     const big = jp || v >= 7;
-    msg = jp ? '🎉 ジャックポット！！ 🎉' : `${v}倍！ ${win}枚 払い出し`;
+    msg = jp ? '🎉 ジャックポット！！ 🎉' : `${v}枚 × BET${bet} ＝ ${win}枚 払い出し`;
     jingle(big ? [523, 659, 784, 1047, 784, 1047, 1319] : [659, 880]);
     beacon = true;
     drop(Math.min(win, 40));
@@ -127,18 +132,18 @@
     if (i !== undefined) pick(i);
   }
 
-  const polar = (r, a) => [150 + r * Math.sin((a * Math.PI) / 180), 150 - r * Math.cos((a * Math.PI) / 180)];
+  const pt = (r, deg) => [CX + r * Math.sin((deg * Math.PI) / 180), CY - r * Math.cos((deg * Math.PI) / 180)];
   function segPath(i) {
-    const a0 = (i - 0.5) * 22.5, a1 = (i + 0.5) * 22.5, R = 134, r = 90;
-    const [x0, y0] = polar(R, a0), [x1, y1] = polar(R, a1), [x2, y2] = polar(r, a1), [x3, y3] = polar(r, a0);
-    return `M${x0} ${y0} A${R} ${R} 0 0 1 ${x1} ${y1} L${x2} ${y2} A${r} ${r} 0 0 0 ${x3} ${y3} Z`;
+    const a0 = (i - 0.5) * 30, a1 = (i + 0.5) * 30;
+    const [x0, y0] = pt(R_OUT, a0), [x1, y1] = pt(R_OUT, a1), [x2, y2] = pt(R_IN, a1), [x3, y3] = pt(R_IN, a0);
+    return `M${x0} ${y0}A${R_OUT} ${R_OUT} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${R_IN} ${R_IN} 0 0 0 ${x3} ${y3}Z`;
   }
 
   onMount(() => {
     const iv = setInterval(() => {
       tick++;
       if (phase === 'spin') shown = (shown + 1) % 3;
-      else if (phase === 'idle' && tick % 5 === 0) shown = (shown + 1) % 3;
+      else if (phase === 'idle' && tick % 6 === 0) shown = (shown + 1) % 3;
     }, 80);
     return () => { clearInterval(iv); timers.forEach(clearTimeout); save(); };
   });
@@ -159,51 +164,77 @@
     <div class="beacon" class:on={beacon} aria-hidden="true"><i></i></div>
 
     <div class="cabinet">
-      <div class="panel">
-        <div class="title">
-          <span class="t1">ジャンケンマン</span><span class="t2">ジャックポット</span>
-        </div>
+      <svg class="board" viewBox="0 0 530 530" role="img" aria-label="ジャンケンマン ジャックポットの盤面">
+        <defs>
+          <radialGradient id="jjp-led" cx="50%" cy="45%" r="55%">
+            <stop offset="0" stop-color="#b8161b" /><stop offset=".7" stop-color="#6e0a0c" /><stop offset="1" stop-color="#2c0405" />
+          </radialGradient>
+          <filter id="jjp-glow" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="4" result="b" />
+            <feFlood flood-color="#ff3a2a" /><feComposite in2="b" operator="in" result="g" />
+            <feMerge><feMergeNode in="g" /><feMergeNode in="g" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+          <filter id="jjp-lit" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="6" result="b" />
+            <feFlood flood-color="#fff6b0" /><feComposite in2="b" operator="in" result="g" />
+            <feMerge><feMergeNode in="g" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+        </defs>
 
-        <div class="board">
-          <svg class="deco" viewBox="0 0 300 300" aria-hidden="true">
-            {#each [[40,170,-6,1.2],[260,170,186,1.2],[84,262,-62,.9],[216,262,242,.9],[104,22,200,.55],[196,22,-20,.55]] as [x,y,r,sc]}
-              <path class="bolt" d="M0 -6 L26 -16 L19 -3 L44 -8 L8 16 L15 3 Z" transform="translate({x} {y}) rotate({r}) scale({sc}) translate(-22 0)" />
-            {/each}
-            {#each [[8,6,-12],[222,6,12]] as [x,y,r], gi}
-              <g class="glv" class:lit={flash === 'win'} transform="translate({x} {y}) rotate({r} 35 35) {gi ? 'translate(70 0) scale(-1 1)' : ''}">
-                <path d="M6 66 Q-4 40 10 32 L14 10 Q17 3 22 10 L24 26 L29 2 Q33 -4 37 2 L38 26 L43 6 Q47 0 51 6 L51 30 L58 16 Q63 12 66 18 L60 44 Q70 70 44 78 Q18 82 6 66Z" />
-                <text x="34" y="52" text-anchor="middle" transform={gi ? 'translate(68 0) scale(-1 1)' : ''}>かち</text>
-              </g>
-            {/each}
-          </svg>
-          <div class="heart l" class:lit={flash === 'lose'}><span>ま<br>け</span></div>
-          <div class="heart r" class:lit={flash === 'draw'}><span>あ<br>い<br>こ</span></div>
+        <rect width="530" height="530" fill="#e4e7e8" />
+        <rect x="33" y="107" width="462" height="380" fill="#f6b9c1" stroke="#3f8a4a" stroke-width="4" />
 
-          <div class="jp" class:lit={hit === 0}>JP<small>{pool}</small></div>
+        <!-- タイトル -->
+        <g class="ttl">
+          <text x="14" y="50" transform="rotate(-4 14 50) skewX(-10)" class="t1" textLength="250">ジャンケンマン</text>
+          <text x="268" y="20" class="tm">TM</text>
+          <text x="292" y="50" class="t2" textLength="224">ジャックポット</text>
+        </g>
 
-          <svg class="wheel" viewBox="0 0 300 300" role="img" aria-label="ルーレット">
-            <circle cx="150" cy="150" r="146" fill="#2f7a3d" />
-            <g style="transform:rotate({rot}deg);transform-origin:150px 150px;transition:transform {phase === 'wheel' ? 3.6 : 0}s cubic-bezier(.12,.62,.12,1)">
-              {#each SEGS as v, i}
-                <path d={segPath(i)} fill={i % 2 ? '#ffc928' : '#e8312a'} stroke="#fff4d6" stroke-width="1.5" class:hit={hit === i} />
-                <text x="150" y="40" transform="rotate({i * 22.5} 150 150)" text-anchor="middle" dominant-baseline="central"
-                  fill={i % 2 ? '#c4201a' : '#fff0b0'} class="num">{v}</text>
-              {/each}
-            </g>
-            <polygon points="150,24 140,6 160,6" fill="#fff" stroke="#17143a" stroke-width="2" />
-            <circle cx="150" cy="150" r="86" fill="#3a0505" stroke="#7a1010" stroke-width="3" />
-            <circle cx="150" cy="150" r="80" fill="url(#glow)" />
-            <defs>
-              <radialGradient id="glow"><stop offset="0" stop-color="#a01414" /><stop offset="1" stop-color="#3a0505" /></radialGradient>
-            </defs>
-            <g transform="translate(103 103) scale(.94)" class="led" class:blink={phase === 'spin'}>
-              {#each HAND_PATHS[shown] as d}<path {d} />{/each}
-            </g>
-          </svg>
+        <!-- 稲妻 -->
+        {#each ART.bolts as d}<path {d} class="bolt" />{/each}
 
-          <div class="msgbar">{msg}</div>
-        </div>
-      </div>
+        <!-- かちの手袋 / まけ・あいこの靴 -->
+        <g class="part glove" class:lit={flash === 'win'}><path d={ART.gloveL} /></g>
+        <g class="part glove" class:lit={flash === 'win'}><path d={ART.gloveR} /></g>
+        <g class="part shoe" class:lit={flash === 'lose'}><path d={ART.soleL} class="sole" /><path d={ART.shoeL} /></g>
+        <g class="part shoe" class:lit={flash === 'draw'}><path d={ART.soleR} class="sole" /><path d={ART.shoeR} /></g>
+
+        <!-- JP バッジ -->
+        <g class="jp" class:lit={hit === 0}>
+          <path d="M198 62Q262 52 326 62L316 132H208Z" />
+          <text x="262" y="106">JP</text>
+        </g>
+
+        <!-- ルーレット -->
+        <circle cx={CX} cy={CY} r={R_OUT + 4} fill="#2f7a3d" />
+        {#each SEGS as v, i}
+          <g class="seg" class:on={lamp === i} class:dim={phase === 'wheel' && lamp !== i} class:hit={hit === i}>
+            <path d={segPath(i)} fill={i % 2 ? '#e43b1c' : '#f5b400'} />
+            <text x={CX} y={CY - R_NUM} transform="rotate({i * 30} {CX} {CY})" fill={i % 2 ? '#ffd640' : '#d4260f'}>{v}</text>
+            <path d={segPath(i)} class="shade" />
+          </g>
+        {/each}
+        <circle cx={CX} cy={CY} r={R_IN} fill="url(#jjp-led)" stroke="#2f7a3d" stroke-width="5" />
+
+        <!-- LED のジャンケンマン -->
+        <g class="led" class:blink={phase === 'spin'} filter="url(#jjp-glow)">
+          <path d={ART.hands[shown]} />
+          {#each ART.eyes as d}<path {d} class="eye" />{/each}
+        </g>
+
+        <!-- 文字（最前面） -->
+        <g class="kana red">
+          <text x="112" y="150">か</text><text x="78" y="198">ち</text>
+          <text x="416" y="150">か</text><text x="446" y="197">ち</text>
+        </g>
+        <g class="kana white">
+          <text x="61" y="378">ま</text><text x="100" y="442">け</text>
+          <text x="467" y="375">あ</text><text x="440" y="418">い</text><text x="417" y="462">こ</text>
+        </g>
+      </svg>
+
+      <div class="msgbar" aria-live="polite">{msg}</div>
 
       <div class="ctrl">
         <div class="btns">
@@ -235,7 +266,7 @@
       </div>
     </div>
 
-    {#if gain}<div class="gain" aria-live="polite">+{gain}</div>{/if}
+    {#if gain}<div class="gain">+{gain}</div>{/if}
     <div class="coins" aria-hidden="true">
       {#each coins as c (c.id)}<span style="left:{c.x}%;animation-delay:{c.d}s;animation-duration:{c.s + 0.8}s">🪙</span>{/each}
     </div>
@@ -275,48 +306,51 @@
     width: 100%; background: #f4f4f0; border-radius: 14px 14px 8px 8px; padding: 12px;
     box-shadow: 0 6px 0 #b9b7ae, 0 0 0 3px #d9d7cf; color: #222;
   }
-  .panel { background: #d8dbd5; border: 3px solid #fff; border-radius: 6px; padding: 8px; }
-  .title { display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px 6px; font-weight: 900; font-style: italic; }
-  .t1 { color: #e8312a; font-size: 1.35rem; -webkit-text-stroke: 3px #fff; paint-order: stroke fill; letter-spacing: -.02em; }
-  .t2 { color: #ffd23a; font-size: 1.05rem; -webkit-text-stroke: 3px #c4201a; paint-order: stroke fill; text-shadow: 2px 2px 0 #7a1010; }
 
-  .board { position: relative; aspect-ratio: 1; background: radial-gradient(circle at 50% 45%, #fbd0d8 0 55%, #f3a9b8 100%); border-radius: 8px; overflow: hidden; }
-  .wheel { position: absolute; inset: 6% 8% 14%; width: 84%; height: 80%; }
-  .num { font: 900 20px/1 var(--font); paint-order: stroke; stroke: rgba(0,0,0,.25); stroke-width: 2px; }
-  path.hit { fill: #fff !important; }
-  .led path { fill: none; stroke: #fff; stroke-width: 3.6; stroke-linecap: round; stroke-dasharray: .1 5.2; filter: drop-shadow(0 0 3px #ff3030); }
-  .led.blink { opacity: .85; }
+  /* 盤面 */
+  .board { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 3px #fff, 0 0 0 4px #c9c9c2; }
+  .ttl text { font-family: var(--font); font-weight: 900; paint-order: stroke fill; stroke-linejoin: round; }
+  .t1 { font-size: 42px; fill: #e0301e; stroke: #7a1a10; stroke-width: 3px; }
+  .t2 { font-size: 30px; fill: #f2c614; stroke: #5a4a10; stroke-width: 4px; }
+  .tm { font-size: 9px; fill: #555; }
 
-  .jp {
-    clip-path: polygon(0 0,100% 0,88% 100%,12% 100%); padding-bottom: 2px;
-    position: absolute; top: 2%; left: 50%; transform: translateX(-50%); z-index: 2;
-    background: #ffc928; color: #c4201a; border: 3px solid #c4201a; border-radius: 6px; padding: 0 12px;
-    font: 900 1.15rem/1.15 var(--font); text-align: center;
-  }
-  .jp small { display: block; font-size: .65rem; color: #222; }
-  .jp.lit { background: #fff; animation: blink .25s infinite alternate; }
+  .bolt { fill: #f5c518; stroke: #b8860b; stroke-width: 2.5; stroke-linejoin: round; }
 
-  .deco { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
-  .wheel { z-index: 2; } .msgbar { z-index: 3; }
-  .bolt { fill: #ffc928; stroke: #e0891a; stroke-width: 2; stroke-linejoin: round; }
-  .glv path { fill: #fff; stroke: #f5cfd8; stroke-width: 6; paint-order: stroke; }
-  .glv text { fill: #e8312a; font: 900 22px var(--font); }
-  .glv.lit path { fill: #fff3a8; }
-  .glv.lit { animation: blink .25s infinite alternate; }
-  .heart {
-    position: absolute; bottom: 12%; width: 22%; height: 34%; background: #e8312a;
-    border-radius: 50% 50% 46% 46% / 40% 40% 60% 60%; display: grid; place-items: center;
-    font: 900 1.3rem/1.15 var(--font); color: #fff; text-align: center; box-shadow: 0 0 0 3px #f9d3db, 0 0 0 5px #fff; text-shadow: 1px 1px 0 #7a1010, -1px -1px 0 #7a1010, 1px -1px 0 #7a1010, -1px 1px 0 #7a1010;
-  }
-  .heart.l { left: 1%; transform: rotate(8deg); } .heart.r { right: 1%; transform: rotate(-8deg); }
-  .lit { animation: blink .25s infinite alternate; }
-  .heart.lit { background: #ffe27a; color: #c4201a; text-shadow: none; }
-  @keyframes blink { to { filter: brightness(1.5) drop-shadow(0 0 8px #fff); } }
+  .part path { stroke-linejoin: round; transition: fill .15s; }
+  .glove path { fill: #f4f7f9; stroke: #8b8f9a; stroke-width: 3; }
+  .shoe path { fill: #e8290f; stroke: #8a1606; stroke-width: 2.5; }
+  .shoe path.sole { fill: #eef0f2; stroke: #7b7f7f; }
+  .part.lit { animation: blink .22s infinite alternate; }
+  .glove.lit path { fill: #fff6a0; }
+  .shoe.lit path:not(.sole) { fill: #ff7a3a; }
+  /* SVG 部品の点滅は opacity で（Safari は SVG 子要素の CSS filter 関数が不安定） */
+  @keyframes blink { to { opacity: .45; } }
+
+  .jp path { fill: #c8260f; stroke: #5c0d04; stroke-width: 3; stroke-linejoin: round; }
+  .jp text { font: 900 46px var(--font); fill: #ffc21a; stroke: #5c0d04; stroke-width: 4px; paint-order: stroke fill; text-anchor: middle; }
+  .jp.lit { animation: blink .18s infinite alternate; }
+
+  .seg text { font: 900 38px var(--font); text-anchor: middle; dominant-baseline: central; stroke: rgba(70, 10, 0, .55); stroke-width: 3px; paint-order: stroke fill; }
+  .seg path { stroke: rgba(120, 30, 0, .35); stroke-width: 1; }
+  /* 消灯は黒い影を重ねる（透明度だと下の緑が透けて濁る） */
+  .seg path.shade { fill: #1a0300; stroke: none; opacity: 0; pointer-events: none; }
+  .seg.dim path.shade { opacity: .55; }
+  .seg.on { filter: url(#jjp-lit); }
+  .seg.on path:not(.shade) { fill: #fff3a0; }
+  .seg.hit { animation: blink .2s infinite alternate; }
+
+  .led path { fill: none; stroke: #fff; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 0.1 9.5; }
+  .led path.eye { stroke-dasharray: 0.1 8; }
+  .led.blink { opacity: .9; }
+
+  .kana text { font: 900 34px var(--font); text-anchor: middle; dominant-baseline: central; paint-order: stroke fill; stroke-linejoin: round; pointer-events: none; }
+  .kana.red text { fill: #e8290f; stroke: #6d1205; stroke-width: 4px; font-size: 36px; }
+  .kana.white text { fill: #fff; stroke: #6d1205; stroke-width: 5px; font-size: 32px; }
 
   .msgbar {
-    position: absolute; left: 4%; right: 4%; bottom: 2%; background: #1a0707; color: #ffe27a; text-align: center;
-    border-radius: 6px; padding: 4px 6px; font: 800 .9rem/1.3 var(--font); min-height: 2em; display: grid; place-items: center;
-    box-shadow: inset 0 0 0 2px #7a1010;
+    margin-top: 10px; background: #1a0707; color: #ffe27a; text-align: center;
+    border-radius: 6px; padding: 6px 8px; font: 800 .95rem/1.3 var(--font); min-height: 2.2em; display: grid; place-items: center;
+    box-shadow: inset 0 0 0 2px #7a1010; text-shadow: 0 0 6px #ff8a2a;
   }
 
   .ctrl { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 10px; background: #e9e6dc; border-radius: 6px; padding: 8px; border: 2px dashed #e8312a; }
@@ -348,9 +382,9 @@
   .svc { min-height: 44px; padding: 0 var(--s-4); }
 
   .gain {
-    position: absolute; top: 38%; left: 50%; transform: translateX(-50%); z-index: 5;
+    position: absolute; top: 30%; left: 50%; transform: translateX(-50%); z-index: 5;
     font: 900 3.2rem var(--font); color: #ffe27a; -webkit-text-stroke: 3px #c4201a; paint-order: stroke fill;
-    animation: pop .5s ease-out; text-shadow: 0 4px 0 #7a1010;
+    animation: pop .5s ease-out; text-shadow: 0 4px 0 #7a1010; pointer-events: none;
   }
   @keyframes pop { from { transform: translateX(-50%) scale(.2); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
   .coins { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
