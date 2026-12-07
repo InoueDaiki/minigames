@@ -21,6 +21,7 @@
   let banner = $state(null);
   let bannerKey = $state(0);
   let holding = $state(false);
+  let dbg = $state(false);
   let bannerTimer, bumpTimer;
 
   const ui = {
@@ -80,6 +81,7 @@
       <span class="pill credits" class:bump={bumping}>🪙 <b>{credits}</b></span>
       <span class="pill">最高 <b>{best}</b></span>
     </div>
+    <button class="btn btn--icon" class:on={dbg} onclick={() => (dbg = !dbg)} aria-label="デバッグ">🛠</button>
     <button class="btn btn--icon" onclick={toggleMute} aria-label={muted ? '音を出す' : 'ミュート'}>{muted ? '🔇' : '🔊'}</button>
   </div>
 
@@ -87,6 +89,17 @@
     <canvas bind:this={canvas}></canvas>
     {#if loading}<div class="cover"><p>筐体を組み立て中…</p></div>{/if}
     {#if error}<div class="cover"><p>読み込みに失敗しました<br /><small>{error}</small></p></div>{/if}
+    {#if dbg}
+      <div class="debug">
+        <button onclick={() => api?.debug.tower()}>タワー</button>
+        <button onclick={() => api?.debug.ball(true)}>BIGボール</button>
+        <button onclick={() => api?.debug.ball(false)}>ボール</button>
+        <button onclick={() => api?.debug.reward(false)}>ボーナス</button>
+        <button onclick={() => api?.debug.reward(true)}>JACKPOT</button>
+        <button onclick={() => api?.debug.bonus(50)}>コイン×50</button>
+        <button onclick={() => api?.debug.credits(100)}>+100枚</button>
+      </div>
+    {/if}
     {#if banner}
       {#key bannerKey}
         <div class="banner {banner.kind}">
@@ -134,6 +147,17 @@
     background: var(--bg-deep); box-shadow: var(--lift), 0 0 0 3px var(--line);
   }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .debug {
+    position: absolute; top: 8px; left: 8px; right: 8px; z-index: 2;
+    display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none;
+  }
+  .debug button {
+    pointer-events: auto; font: inherit; font-size: var(--fs-xs); font-weight: 800;
+    padding: 6px 10px; border-radius: var(--r-pill); border: 2px solid var(--accent);
+    background: rgba(15, 13, 43, .82); color: #fff; cursor: pointer;
+  }
+  .debug button:active { transform: translateY(2px); }
+  .on { filter: brightness(1.3); box-shadow: 0 0 0 2px var(--accent); }
   .cover {
     position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: var(--s-3); text-align: center; padding: var(--s-4);
