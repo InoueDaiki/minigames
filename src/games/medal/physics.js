@@ -222,7 +222,6 @@ export function createSim(RAPIER, hooks = {}) {
   };
   sim.dropCoin = () => {
     if (!sim.canDrop()) return false;
-    if (!isFree(C.slotX, C.slotY, coinProbe)) return false;
     const c = makeCoin(C.slotX + rnd(-0.03, 0.03), C.slotY, C.laneC, { locked: true });
     c.body.setLinvel({ x: 0, y: -1.5, z: 0 }, true);
     sim.dispenseCooldown = 0.12;
