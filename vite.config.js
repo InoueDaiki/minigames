@@ -8,7 +8,8 @@ export default defineConfig({
     svelte(),
     VitePWA({
       registerType: 'autoUpdate',
-      workbox: { globPatterns: ['**/*.{js,css,html,png,svg,webmanifest}'] },
+      // 教習所ドライブの物理エンジン(Rapier, wasm 同梱)が大きいので上限を上げる
+      workbox: { globPatterns: ['**/*.{js,css,html,png,svg,webmanifest}'], maximumFileSizeToCacheInBytes: 8 * 1024 * 1024 },
       manifest: {
         name: 'Mini Games',
         short_name: 'MiniGames',
