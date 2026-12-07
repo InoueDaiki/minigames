@@ -240,9 +240,9 @@
   }
 
   .stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
-  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; }
+  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; min-width: 0; min-height: 0; }
   .grid {
-    width: 100%; height: 100%; display: grid; grid-template: repeat(9, 1fr) / repeat(9, 1fr);
+    width: 100%; height: 100%; display: grid; grid-template: repeat(9, minmax(0, 1fr)) / repeat(9, minmax(0, 1fr));
     gap: 1px; padding: 3px; background: var(--bg-deep); border-radius: var(--r-sm); overflow: hidden;
   }
   .cell {
@@ -259,12 +259,12 @@
   .cell.sel { background: color-mix(in srgb, var(--accent) 40%, var(--surface-2)); }
   .cell.wrong { color: var(--danger); }
   .notes {
-    width: 100%; height: 100%; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+    width: 100%; height: 100%; display: grid; grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
     font-size: min(2.8cqw, 2.8cqh); font-weight: 700; color: var(--text-dim); line-height: 1;
   }
   .notes span { display: grid; place-items: center; }
 
-  .pad { display: grid; grid-template-columns: repeat(9, 1fr); gap: var(--s-1); }
+  .pad { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: var(--s-1); }
   .key {
     position: relative; min-height: 52px; border: 0; border-radius: var(--r-sm);
     background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-lg); font-weight: 900;
