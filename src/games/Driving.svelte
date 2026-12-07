@@ -11,6 +11,14 @@
   let hits = $state(0);
   let area = $state('発着点');
   let view = $state(0); // 0 運転席 / 1 少し高い所 / 2 真上
+  let gear = $state('P');          // P / R / N / D（バイクは N / D）
+  let pbrake = $state(true);       // サイドブレーキ
+  let winker = $state('');         // '' / 'L' / 'R' / 'H'(ハザード)
+  let blink = $state(false);
+  let toast = $state('ブレーキを踏みながら D に入れ、サイドブレーキを下ろして発進');
+  let toastTimer;
+  const say = (msg, ms = 2200) => { toast = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => (toast = ''), ms); };
+  setTimeout(() => { if (toast.startsWith('ブレーキを踏みながら')) toast = ''; }, 7000);
   let vehicleId = $state('car');
   let steerUI = 0, throttleUI = 0, pressed = $state({ l: false, r: false, g: false, b: false });
   const VIEWS = ['運転席', '後方（高め）', '真上'];
@@ -22,9 +30,9 @@
 
   // 車両スペック（m, m/s）
   const SPEC = {
-    car:   { L: 2.6, max: 17, acc: 6.5, brake: 9, steer: 0.6, fall: 14, eye: [-0.4, 1.25, 0.15], dist: 9, r: 0.9, off: [-1.3, 0, 1.3] },
-    bike:  { L: 1.3, max: 21, acc: 8.5, brake: 9, steer: 0.75, fall: 10, eye: [0, 1.55, 0.1], dist: 6.5, r: 0.45, off: [-0.7, 0, 0.7] },
-    truck: { L: 4.2, max: 13, acc: 3.6, brake: 7, steer: 0.6, fall: 12, eye: [-0.55, 2.35, 1.7], dist: 14, r: 1.2, off: [-2.2, -1.1, 0, 1.1, 2.2] },
+    car:   { L: 2.6, max: 17, acc: 6.5, brake: 9, steer: 0.6, fall: 14, eye: [-0.37, 1.2, -0.5], dist: 9, r: 0.9, off: [-1.3, 0, 1.3] },
+    bike:  { L: 1.3, max: 21, acc: 8.5, brake: 9, steer: 0.75, fall: 10, eye: [0, 1.56, -0.3], dist: 6.5, r: 0.45, off: [-0.7, 0, 0.7] },
+    truck: { L: 4.2, max: 13, acc: 3.6, brake: 7, steer: 0.6, fall: 12, eye: [-0.6, 2.5, 2.35], dist: 14, r: 1.2, off: [-2.2, -1.1, 0, 1.1, 2.2] },
   };
 
   const BOUND = { x: 108, z: 66 };
@@ -459,71 +467,308 @@
     const areaAt = (x, z) => (ZONES.find(([, f]) => f(x, z)) || ['構内道路'])[0];
 
     // ---------- 車両モデル ----------
-    function wheel(r, w, parent, x, y, z) {
+    // 側面のシルエットを押し出して作る（ローポリだけど車らしい形に）
+    const ext = (pts, width, color, bevel = 0.03) => {
+      const sh = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
+      const d = Math.max(0.01, width - 2 * bevel);
+      const g = new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 4 });
+      g.rotateY(-Math.PI / 2); g.translate(d / 2, 0, 0);
+      return new THREE.Mesh(g, typeof color === 'number' ? flat(color) : color);
+    };
+    // 多角形を z0..z1 の範囲で切り取る
+    const clipZ = (poly, z0, z1) => {
+      const clip = (p, keep, zc) => {
+        const out = [];
+        for (let i = 0; i < p.length; i++) {
+          const a = p[i], b = p[(i + 1) % p.length], ia = keep(a[0]), ib = keep(b[0]);
+          if (ia) out.push(a);
+          if (ia !== ib) { const t = (zc - a[0]) / (b[0] - a[0]); out.push([zc, a[1] + (b[1] - a[1]) * t]); }
+        }
+        return out;
+      };
+      return clip(clip(poly, (z) => z >= z0, z0), (z) => z <= z1, z1);
+    };
+    const beam = (a, b, t, color, parent, t2 = t) => {
+      const A = new V3(...a), B = new V3(...b);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(t, t2, A.distanceTo(B)), typeof color === 'number' ? flat(color) : color);
+      m.position.copy(A).add(B).multiplyScalar(0.5); m.lookAt(B);
+      parent?.add(m); return m;
+    };
+    const lampMat = (off) => new THREE.MeshBasicMaterial({ color: off });
+    const lamp = (off, w, h, d, x, y, z, parent) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lampMat(off)); m.position.set(x, y, z); parent.add(m); m.userData.off = off; return m; };
+    const cyl = (r, len, color, axis, x, y, z, parent, seg = 10) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), typeof color === 'number' ? flat(color) : color);
+      if (axis === 'x') m.rotation.z = Math.PI / 2; if (axis === 'z') m.rotation.x = Math.PI / 2;
+      m.position.set(x, y, z); parent?.add(m); return m;
+    };
+    const TIRE = flat(0x1b1c20), RIM = flat(0xc9ced6), DARKM = flat(0x24262c);
+    function wheel(r, w, parent, x, y, z, o = {}) {
       const steerG = new THREE.Group(); steerG.position.set(x, y, z);
-      const spin = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 8), flat(0x1c1c22));
-      spin.rotation.z = Math.PI / 2;
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.5, r * 0.5, w + 0.02, 6), flat(0xc9ccd4));
-      spin.add(hub);
-      const pivot = new THREE.Group(); pivot.add(spin); steerG.add(pivot);
+      const pivot = new THREE.Group(); steerG.add(pivot);
+      const offs = o.dual ? [-w * 0.55, w * 0.55] : [0];
+      for (const dx of offs) {
+        cyl(r, w, TIRE, 'x', dx, 0, 0, pivot, 14);
+        cyl(r * 0.62, w + 0.02, RIM, 'x', dx, 0, 0, pivot, 10);
+        cyl(r * 0.2, w + 0.05, DARKM, 'x', dx, 0, 0, pivot, 6);
+      }
+      if (o.spokes) for (let i = 0; i < 5; i++) { const s = box(0.03, r * 1.15, 0.03, 0x2b2d33, 0, 0, 0, pivot); s.rotation.x = (i / 5) * Math.PI; }
       parent.add(steerG);
-      return { steerG, pivot };
+      return { steerG, pivot, front: !!o.front };
     }
+    // メーター（速度・ギア・ウィンカー・サイドブレーキ）: 全車で共有するテクスチャ
+    const meterCanvas = document.createElement('canvas'); meterCanvas.width = 256; meterCanvas.height = 112;
+    const meterTex = new THREE.CanvasTexture(meterCanvas); meterTex.colorSpace = THREE.SRGBColorSpace;
+    const meterMat = new THREE.MeshBasicMaterial({ map: meterTex });
+    function drawMeter(st) {
+      const g = meterCanvas.getContext('2d');
+      g.fillStyle = '#0d0f14'; g.fillRect(0, 0, 256, 112);
+      // 速度計
+      const cx = 74, cy = 70, R = 48, a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
+      g.strokeStyle = '#3a4150'; g.lineWidth = 5; g.beginPath(); g.arc(cx, cy, R, a0, a1); g.stroke();
+      g.strokeStyle = '#cfd6e4'; g.lineWidth = 2;
+      for (let k = 0; k <= 12; k++) { const a = a0 + (a1 - a0) * k / 12, r1 = k % 2 ? R - 6 : R - 10; g.beginPath(); g.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); g.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); g.stroke(); }
+      const sa = a0 + (a1 - a0) * Math.min(1, st.kmh / 120);
+      g.strokeStyle = '#ff6a3d'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(sa) * (R - 4), cy + Math.sin(sa) * (R - 4)); g.stroke();
+      g.fillStyle = '#fff'; g.font = 'bold 20px sans-serif'; g.textAlign = 'center'; g.fillText(String(st.kmh), cx, cy + 30);
+      g.font = '9px sans-serif'; g.fillStyle = '#8b93a5'; g.fillText('km/h', cx, cy + 41);
+      // ギア
+      const gears = st.bike ? ['N', 'D'] : ['P', 'R', 'N', 'D'];
+      g.font = 'bold 18px sans-serif';
+      gears.forEach((n, i) => { g.fillStyle = n === st.gear ? '#ffd23f' : '#4a5160'; g.fillText(n, 160 + i * 22, 70); });
+      // ウィンカー
+      g.fillStyle = '#2bff6a';
+      const arrow = (x, dir) => { g.beginPath(); g.moveTo(x, 22); g.lineTo(x + 14 * dir, 12); g.lineTo(x + 14 * dir, 32); g.closePath(); g.fill(); };
+      if (st.blink && (st.winker === 'L' || st.winker === 'H')) arrow(150, -1);
+      if (st.blink && (st.winker === 'R' || st.winker === 'H')) arrow(226, 1);
+      // サイドブレーキ
+      if (st.pbrake) { g.strokeStyle = '#ff3b3b'; g.lineWidth = 2.5; g.beginPath(); g.arc(193, 96, 11, 0, 7); g.stroke(); g.fillStyle = '#ff3b3b'; g.font = 'bold 13px sans-serif'; g.fillText('P', 193, 101); }
+      meterTex.needsUpdate = true;
+    }
+    const meter = (w, h, pos, eye, parent) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), meterMat); m.position.set(...pos); m.lookAt(new V3(...eye)); parent.add(m); return m; };
+    const signTex = (() => {
+      const c = document.createElement('canvas'); c.width = 128; c.height = 48; const g = c.getContext('2d');
+      g.fillStyle = '#1f9d5b'; g.fillRect(0, 0, 128, 48); g.fillStyle = '#fff'; g.font = 'bold 30px sans-serif'; g.textAlign = 'center'; g.fillText('教習車', 64, 35);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+
     const models = {};
+    const WHITE = 0xf2f3f5, GREEN = 0x1f9d5b, INTERIOR = 0x2b2d33;
+    function mkLamps() { return { wl: [], wr: [], brake: [], rev: [] }; }
+
     function buildCar() {
-      const body = new THREE.Group(), cockpit = new THREE.Group(), wheels = [], tilt = new THREE.Group();
-      box(1.8, 0.6, 4.2, 0xf4f4f6, 0, 0.65, 0, body);
-      box(1.7, 0.55, 2.2, 0xf4f4f6, 0, 1.2, -0.25, body);
-      box(1.72, 0.42, 2.0, 0x2c3e55, 0, 1.22, -0.25, body);
-      box(0.9, 0.3, 0.5, 0x22a46b, 0, 1.62, -0.25, body);
-      box(1.82, 0.12, 0.2, 0xff4d4d, 0, 0.85, -2.1, body); box(1.82, 0.12, 0.2, 0xffe9a8, 0, 0.8, 2.1, body);
-      box(1.84, 0.2, 4.0, 0x22a46b, 0, 0.42, 0, body);
-      for (const [x, z] of [[-0.9, 1.35], [0.9, 1.35], [-0.9, -1.35], [0.9, -1.35]]) wheels.push({ ...wheel(0.38, 0.28, body, x, 0.38, z), front: z > 0 });
-      // 運転席ビュー用
-      box(1.8, 0.1, 1.4, 0xf4f4f6, 0, 0.98, 2.1, cockpit);
-      box(1.9, 0.12, 0.45, 0x2a2a33, 0, 0.84, 1.15, cockpit);
-      const sw = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 5, 10), flat(0x15151a));
-      sw.position.set(-0.4, 0.98, 0.85); sw.rotation.x = -1.1; cockpit.add(sw);
-      tilt.add(body, cockpit);
-      return { root: tilt, body, cockpit, wheels, sw };
+      const root = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group(), hide = [], wheels = [], L = mkLamps();
+      root.add(body, cockpit);
+      const arch = (c) => { const p = []; for (let i = 0; i <= 6; i++) { const a = Math.PI - (i * Math.PI) / 6; p.push([c + 0.42 * Math.cos(a), 0.34 + 0.42 * Math.sin(a)]); } return p; };
+      const lower = [[-2.2, 0.3], ...arch(-1.35), ...arch(1.35), [2.15, 0.3], [2.27, 0.42], [2.27, 0.62], [2.12, 0.79], [1.0, 0.95], [-1.62, 0.97], [-2.15, 0.94], [-2.27, 0.74], [-2.27, 0.42]];
+      // ボンネット・トランクは全幅、客室の部分はドアだけ（中が見える）
+      body.add(ext(clipZ(lower, 1.0, 3), 1.72, WHITE), ext(clipZ(lower, -3, -1.62), 1.72, WHITE));
+      for (const s of [1, -1]) { const d = ext(clipZ(lower, -1.62, 1.0), 0.14, WHITE, 0.02); d.position.x = s * 0.79; body.add(d); }
+      box(1.5, 0.1, 2.62, 0x1c1d22, 0, 0.36, -0.31, body);
+      // 教習車の緑ライン・ドアの継ぎ目
+      for (const s of [1, -1]) {
+        box(0.02, 0.07, 4.3, GREEN, s * 0.865, 0.83, 0, body);
+        box(0.015, 0.5, 0.02, 0xa9aeb5, s * 0.866, 0.62, -0.45, body); box(0.015, 0.5, 0.02, 0xa9aeb5, s * 0.866, 0.62, 0.98, body);
+        box(0.02, 0.04, 0.16, 0xa9aeb5, s * 0.87, 0.78, 0.55, body); box(0.02, 0.04, 0.16, 0xa9aeb5, s * 0.87, 0.78, -0.85, body);
+      }
+      // キャビン（外から見るガラスと屋根）
+      const glass = ext([[1.0, 0.95], [0.12, 1.42], [-1.0, 1.45], [-1.6, 0.97]], 1.5, 0x26394f, 0.03);
+      const roof = ext([[0.16, 1.41], [0.1, 1.47], [-1.02, 1.5], [-1.08, 1.44]], 1.46, WHITE, 0.02);
+      const sign = new THREE.Group();
+      box(0.7, 0.24, 0.3, GREEN, 0, 0, 0, sign);
+      for (const r of [0, Math.PI]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.22), new THREE.MeshBasicMaterial({ map: signTex })); p.position.z = r ? -0.152 : 0.152; p.rotation.y = r; sign.add(p); }
+      sign.position.set(0, 1.64, -0.45);
+      body.add(glass, roof, sign); hide.push(glass, roof, sign);
+      // ピラー（外から見ても中から見ても同じもの）
+      for (const s of [1, -1]) {
+        beam([s * 0.72, 0.95, 1.0], [s * 0.67, 1.43, 0.12], 0.07, WHITE, body, 0.1);
+        beam([s * 0.75, 0.97, -0.45], [s * 0.71, 1.46, -0.45], 0.08, WHITE, body, 0.12);
+        beam([s * 0.74, 0.97, -1.6], [s * 0.69, 1.46, -1.0], 0.08, WHITE, body, 0.22);
+        // ドアミラー
+        beam([s * 0.78, 0.98, 0.82], [s * 0.93, 1.02, 0.86], 0.05, WHITE, body);
+        box(0.2, 0.14, 0.09, WHITE, s * 0.99, 1.04, 0.86, body);
+        box(0.17, 0.11, 0.01, 0x9fb7cc, s * 0.99, 1.04, 0.81, body);
+      }
+      // 前
+      box(1.0, 0.16, 0.05, 0x24262c, 0, 0.57, 2.27, body);
+      for (let i = 0; i < 3; i++) box(0.96, 0.015, 0.06, 0x9aa0a8, 0, 0.52 + i * 0.05, 2.275, body);
+      box(1.74, 0.14, 0.12, 0xd9dbdf, 0, 0.36, 2.22, body);
+      box(0.42, 0.13, 0.02, 0xffffff, 0, 0.42, 2.29, body);
+      for (const s of [1, -1]) { box(0.38, 0.12, 0.04, 0xe9f0f8, s * 0.58, 0.67, 2.25, body); L[s > 0 ? 'wl' : 'wr'].push(lamp(0x8a5a1a, 0.14, 0.1, 0.05, s * 0.8, 0.66, 2.22, body), lamp(0x8a5a1a, 0.02, 0.04, 0.1, s * 0.868, 0.72, 1.65, body)); }
+      // 後ろ
+      box(1.74, 0.14, 0.12, 0xd9dbdf, 0, 0.38, -2.22, body);
+      box(0.42, 0.13, 0.02, 0xffffff, 0, 0.55, -2.29, body);
+      for (const s of [1, -1]) {
+        L.brake.push(lamp(0x6a1616, 0.32, 0.14, 0.04, s * 0.58, 0.78, -2.27, body));
+        L[s > 0 ? 'wl' : 'wr'].push(lamp(0x8a5a1a, 0.12, 0.14, 0.04, s * 0.82, 0.78, -2.25, body));
+        L.rev.push(lamp(0x9a9a9a, 0.1, 0.08, 0.04, s * 0.32, 0.78, -2.27, body));
+      }
+      for (const [x, z] of [[-0.78, 1.35], [0.78, 1.35], [-0.78, -1.35], [0.78, -1.35]]) wheels.push(wheel(0.33, 0.22, body, x, 0.33, z, { front: z > 0 }));
+      // ---- 車内（運転席ビュー）: 右ハンドル ----
+      const EYE = [-0.37, 1.2, -0.5];
+      cockpit.add(ext([[1.0, 0.95], [0.52, 0.98], [0.4, 0.88], [0.46, 0.62], [1.0, 0.62]], 1.56, INTERIOR, 0.02));
+      box(0.52, 0.06, 0.24, 0x1d1f24, -0.37, 1.1, 0.5, cockpit);           // メーターフード
+      box(0.5, 0.14, 0.04, 0x1d1f24, -0.37, 1.02, 0.52, cockpit);
+      meter(0.4, 0.17, [-0.37, 1.0, 0.43], EYE, cockpit);
+      box(0.28, 0.16, 0.02, 0x10151d, 0.05, 0.9, 0.46, cockpit);            // ナビ画面
+      box(0.26, 0.34, 0.62, INTERIOR, 0, 0.6, 0.12, cockpit);               // センターコンソール
+      box(0.05, 0.12, 0.05, 0xb8bcc4, 0, 0.82, -0.05, cockpit);             // シフトレバー
+      for (const s of [1, -1]) {
+        box(0.05, 0.42, 1.7, 0x4a4d55, s * 0.74, 0.72, -0.3, cockpit);      // ドア内張り
+        box(0.08, 0.05, 0.5, 0x5a5e66, s * 0.71, 0.86, -0.2, cockpit);
+        // シート
+        box(0.5, 0.14, 0.52, 0x3a3e48, s * 0.37, 0.52, -0.5, cockpit);
+        const back = box(0.5, 0.68, 0.12, 0x3a3e48, s * 0.37, 0.9, -0.8, cockpit); back.rotation.x = -0.18;
+        box(0.26, 0.2, 0.1, 0x3a3e48, s * 0.37, 1.32, -0.86, cockpit);
+        // サンバイザー
+        const v = box(0.42, 0.02, 0.2, 0xcfc8bb, s * 0.38, 1.39, 0.2, cockpit); v.rotation.x = 0.2;
+      }
+      box(1.4, 0.36, 0.5, 0x3a3e48, 0, 0.55, -1.3, cockpit);                // 後席
+      box(1.4, 0.03, 1.4, new THREE.MeshBasicMaterial({ color: 0x8f8b84 }), 0, 1.44, -0.45, cockpit);               // 天井
+      box(1.36, 0.08, 0.1, WHITE, 0, 1.42, 0.13, cockpit);
+      beam([0, 1.42, 0.2], [0, 1.34, 0.26], 0.03, 0x222222, cockpit);
+      box(0.28, 0.08, 0.03, 0x222222, 0, 1.31, 0.26, cockpit);              // ルームミラー
+      box(0.26, 0.06, 0.01, 0x9fb7cc, 0, 1.31, 0.245, cockpit);
+      // ハンドル
+      const tilt = new THREE.Group(); tilt.position.set(-0.37, 0.9, 0.14); tilt.rotation.x = 0.55;
+      const sw = new THREE.Group(); tilt.add(sw);
+      sw.add(new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.024, 6, 20), flat(0x16171b)));
+      box(0.1, 0.08, 0.05, 0x2a2c31, 0, -0.02, 0, sw);
+      box(0.17, 0.035, 0.02, 0x2a2c31, 0.1, 0, 0, sw); box(0.17, 0.035, 0.02, 0x2a2c31, -0.1, 0, 0, sw); box(0.035, 0.17, 0.02, 0x2a2c31, 0, -0.1, 0, sw);
+      beam([-0.37, 0.88, 0.2], [-0.37, 0.82, 0.45], 0.06, 0x1d1f24, cockpit);
+      cockpit.add(tilt);
+      root.userData.eye = EYE;
+      return { root, body, cockpit, hide, wheels, sw, L };
     }
+
     function buildTruck() {
-      const body = new THREE.Group(), cockpit = new THREE.Group(), wheels = [], tilt = new THREE.Group();
-      box(2.3, 1.1, 6.2, 0xe9edf2, 0, 1.9, -1.4, body);          // 荷台
-      box(2.4, 0.15, 6.3, 0x22a46b, 0, 1.3, -1.4, body);
-      box(2.3, 1.7, 2.0, 0x2f7fd1, 0, 1.55, 2.3, body);          // キャブ
-      box(2.32, 0.7, 1.2, 0x2c3e55, 0, 2.0, 2.65, body);
-      box(2.3, 0.35, 0.6, 0x2f7fd1, 0, 0.95, 3.4, body);
-      box(2.3, 0.4, 8.6, 0x30343c, 0, 0.8, 0.3, body);
-      box(2.3, 0.12, 0.2, 0xff4d4d, 0, 1.0, -4.5, body);
-      for (const [x, z] of [[-1.1, 2.6], [1.1, 2.6], [-1.1, -1.2], [1.1, -1.2], [-1.1, -2.6], [1.1, -2.6]]) wheels.push({ ...wheel(0.55, 0.4, body, x, 0.55, z), front: z > 2 });
-      box(2.3, 0.1, 1.5, 0x2f7fd1, 0, 1.45, 3.45, cockpit);
-      box(2.3, 0.3, 0.5, 0x2a2a33, 0, 1.6, 2.75, cockpit);
-      const sw = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.04, 5, 10), flat(0x15151a));
-      sw.position.set(-0.55, 1.95, 2.45); sw.rotation.x = -0.9; cockpit.add(sw);
-      tilt.add(body, cockpit);
-      return { root: tilt, body, cockpit, wheels, sw };
+      const root = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group(), hide = [], wheels = [], L = mkLamps();
+      root.add(body, cockpit);
+      const CAB = 0xf2f3f5;
+      box(0.95, 0.24, 8.0, 0x24262c, 0, 0.78, -0.45, body);                 // シャシーフレーム
+      // キャブ（下半分＝床まで）
+      body.add(ext([[1.85, 0.8], [3.55, 0.8], [3.64, 1.12], [3.6, 1.78], [1.85, 1.78]], 2.32, CAB));
+      box(0.02, 0.1, 1.7, GREEN, 1.17, 1.5, 2.7, body); box(0.02, 0.1, 1.7, GREEN, -1.17, 1.5, 2.7, body);
+      const glass = ext([[1.85, 1.78], [3.6, 1.78], [3.46, 2.76], [1.95, 2.84]], 2.24, 0x26394f, 0.02);
+      const roof = box(2.3, 0.14, 1.72, CAB, 0, 2.88, 2.68, body);
+      body.add(glass); hide.push(glass, roof);
+      for (const s of [1, -1]) {
+        beam([s * 1.11, 1.78, 3.58], [s * 1.08, 2.8, 3.44], 0.1, CAB, body, 0.14);   // Aピラー
+        beam([s * 1.12, 1.78, 2.45], [s * 1.12, 2.84, 2.45], 0.08, CAB, body, 0.1); // ドア後端
+        beam([s * 1.12, 1.78, 1.9], [s * 1.12, 2.86, 1.9], 0.1, CAB, body, 0.14);
+        // 大きなミラー
+        beam([s * 1.12, 2.35, 3.42], [s * 1.42, 2.4, 3.62], 0.04, 0x30333a, body);
+        box(0.1, 0.48, 0.26, 0x24262c, s * 1.45, 2.22, 3.62, body); box(0.01, 0.44, 0.22, 0x9fb7cc, s * 1.45, 2.22, 3.55, body);
+        box(0.5, 0.06, 0.25, 0x5a5e66, s * 0.8, 0.7, 2.0, body);             // ステップ
+      }
+      // 前面
+      box(1.5, 0.42, 0.04, 0x24262c, 0, 1.22, 3.63, body);
+      for (let i = 0; i < 4; i++) box(1.46, 0.03, 0.05, 0x9aa0a8, 0, 1.06 + i * 0.1, 3.64, body);
+      box(2.34, 0.22, 0.18, 0x5a5e66, 0, 0.74, 3.58, body);
+      for (const s of [1, -1]) { box(0.34, 0.16, 0.04, 0xe9f0f8, s * 0.88, 0.98, 3.62, body); L[s > 0 ? 'wl' : 'wr'].push(lamp(0x8a5a1a, 0.14, 0.14, 0.05, s * 1.06, 0.98, 3.6, body), lamp(0x8a5a1a, 0.02, 0.08, 0.14, s * 1.17, 1.1, 3.2, body)); }
+      // 荷台（平ボディ＋鳥居）
+      box(2.3, 0.14, 5.7, 0x8a8f99, 0, 1.08, -1.55, body);
+      for (const s of [1, -1]) box(0.05, 0.42, 5.7, 0xc9ced6, s * 1.13, 1.36, -1.55, body);
+      box(2.3, 0.42, 0.05, 0xc9ced6, 0, 1.36, -4.4, body);
+      box(2.3, 0.08, 0.1, 0x8a8f99, 0, 2.55, 1.25, body);
+      for (const s of [1, -1]) box(0.1, 1.4, 0.1, 0x8a8f99, s * 1.1, 1.85, 1.25, body);
+      for (let i = 0; i < 4; i++) box(0.04, 1.3, 0.04, 0x8a8f99, -0.75 + i * 0.5, 1.85, 1.25, body);
+      box(2.1, 0.12, 0.1, 0x5a5e66, 0, 0.55, -4.35, body);                  // 突入防止
+      for (const s of [1, -1]) {
+        L.brake.push(lamp(0x6a1616, 0.22, 0.14, 0.05, s * 0.75, 0.88, -4.43, body));
+        L[s > 0 ? 'wl' : 'wr'].push(lamp(0x8a5a1a, 0.14, 0.14, 0.05, s * 1.0, 0.88, -4.43, body));
+        L.rev.push(lamp(0x9a9a9a, 0.1, 0.1, 0.05, s * 0.48, 0.88, -4.43, body));
+        box(0.5, 0.06, 1.3, 0x24262c, s * 0.95, 1.08, -2.4, body);           // 後輪フェンダー
+        box(0.46, 0.05, 1.1, 0x24262c, s * 1.0, 1.1, 2.75, body);
+      }
+      for (const [x, z, front] of [[-1.0, 2.75, true], [1.0, 2.75, true], [-0.92, -2.4, false], [0.92, -2.4, false]]) wheels.push(wheel(0.5, 0.28, body, x, 0.5, z, { front, dual: !front }));
+      // ---- 車内 ----
+      const EYE = [-0.6, 2.5, 2.35];
+      cockpit.add(ext([[3.52, 1.78], [3.52, 2.02], [3.22, 2.05], [3.1, 1.92], [3.12, 1.78]], 2.16, INTERIOR, 0.02));
+      box(0.55, 0.06, 0.26, 0x1d1f24, -0.6, 2.2, 3.22, cockpit);
+      meter(0.42, 0.18, [-0.6, 2.1, 3.12], EYE, cockpit);
+      for (const s of [1, -1]) {
+        box(0.05, 0.5, 1.6, 0x4a4d55, s * 1.08, 2.05, 2.7, cockpit);
+        box(0.55, 0.14, 0.5, 0x3a3e48, s * 0.6, 2.0, 2.3, cockpit);
+        box(0.55, 0.72, 0.12, 0x3a3e48, s * 0.6, 2.4, 2.0, cockpit);
+      }
+      box(2.2, 1.0, 0.05, 0x3a3e48, 0, 2.3, 1.93, cockpit);
+      box(2.2, 0.03, 1.6, new THREE.MeshBasicMaterial({ color: 0x8f8b84 }), 0, 2.84, 2.7, cockpit);
+      box(2.2, 0.1, 0.12, CAB, 0, 2.78, 3.44, cockpit);
+      const tilt = new THREE.Group(); tilt.position.set(-0.6, 2.02, 2.92); tilt.rotation.x = 1.1;
+      const sw = new THREE.Group(); tilt.add(sw);
+      sw.add(new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.026, 6, 22), flat(0x16171b)));
+      box(0.12, 0.1, 0.06, 0x2a2c31, 0, 0, 0, sw);
+      for (const a of [0, Math.PI * 2 / 3, Math.PI * 4 / 3]) { const sp = box(0.22, 0.035, 0.02, 0x2a2c31, Math.cos(a) * 0.12, Math.sin(a) * 0.12, 0, sw); sp.rotation.z = a; }
+      beam([-0.6, 2.1, 3.02], [-0.6, 1.85, 3.3], 0.07, 0x1d1f24, cockpit);
+      cockpit.add(tilt);
+      return { root, body, cockpit, hide, wheels, sw, L };
     }
+
     function buildBike() {
-      const body = new THREE.Group(), cockpit = new THREE.Group(), wheels = [], lean = new THREE.Group(), tilt = new THREE.Group();
-      box(0.35, 0.45, 1.1, 0x22a46b, 0, 0.75, 0.0, body);
-      box(0.3, 0.2, 0.8, 0x15151a, 0, 0.95, -0.55, body);
-      box(0.25, 0.5, 0.25, 0x333844, 0, 0.55, 0.3, body);
-      box(0.3, 0.1, 0.5, 0xffe9a8, 0, 1.0, 0.9, body);
-      box(0.9, 0.06, 0.06, 0x15151a, 0, 1.1, 0.75, body);
+      const root = new THREE.Group(), lean = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group(), hide = [], wheels = [], L = mkLamps();
+      root.add(lean); lean.add(body, cockpit);
+      const FR = 0x2a2c31, CH = 0xb8bcc4, TANK = 0xf2f3f5;
+      wheels.push(wheel(0.33, 0.12, body, 0, 0.33, 0.72, { front: true, spokes: true }));
+      wheels.push(wheel(0.33, 0.15, body, 0, 0.33, -0.72, { spokes: true }));
+      // フレーム・エンジン
+      beam([0, 1.02, 0.46], [0, 0.98, -0.3], 0.07, FR, body);
+      beam([0, 0.98, -0.3], [0, 0.55, -0.15], 0.07, FR, body);
+      beam([0, 1.02, 0.46], [0, 0.55, 0.3], 0.07, FR, body);
+      for (const s of [1, -1]) beam([s * 0.08, 0.55, -0.15], [s * 0.08, 0.33, -0.72], 0.05, FR, body);
+      box(0.36, 0.34, 0.46, 0x6b7078, 0, 0.6, 0.05, body);
+      for (let i = 0; i < 4; i++) box(0.4, 0.02, 0.4, 0x8a8f99, 0, 0.72 + i * 0.05, 0.12, body);
+      box(0.3, 0.18, 0.3, 0x50555c, 0, 0.42, -0.05, body);
+      // エンジンガード（教習車）
+      for (const s of [1, -1]) {
+        beam([s * 0.2, 0.92, 0.38], [s * 0.36, 0.7, 0.36], 0.035, CH, body);
+        beam([s * 0.36, 0.7, 0.36], [s * 0.34, 0.42, 0.25], 0.035, CH, body);
+        beam([s * 0.34, 0.42, 0.25], [s * 0.18, 0.32, 0.05], 0.035, CH, body);
+        beam([s * 0.18, 0.85, -0.5], [s * 0.34, 0.7, -0.62], 0.035, CH, body);
+        beam([s * 0.34, 0.7, -0.62], [s * 0.3, 0.5, -0.58], 0.035, CH, body);
+      }
+      // タンク・シート・カウル
+      body.add(ext([[0.45, 0.96], [0.36, 1.16], [0.0, 1.2], [-0.2, 1.12], [-0.3, 0.98]], 0.44, TANK, 0.05));
+      for (const s of [1, -1]) box(0.01, 0.06, 0.5, GREEN, s * 0.225, 1.06, 0.1, body);
+      body.add(ext([[-0.26, 1.0], [-0.32, 1.07], [-0.95, 1.1], [-1.02, 1.02]], 0.3, 0x1d1e22, 0.03));
+      body.add(ext([[-0.3, 0.88], [-0.3, 1.0], [-1.1, 1.06], [-1.15, 0.94]], 0.26, TANK, 0.02));
+      box(0.22, 0.08, 0.4, FR, 0, 0.85, -1.1, body);
+      L.brake.push(lamp(0x6a1616, 0.16, 0.07, 0.04, 0, 0.98, -1.17, body));
+      for (const s of [1, -1]) L[s > 0 ? 'wl' : 'wr'].push(lamp(0x8a5a1a, 0.08, 0.05, 0.05, s * 0.2, 0.92, -1.12, body));
+      // マフラー
+      beam([0.12, 0.45, 0.2], [0.2, 0.42, -0.3], 0.07, CH, body);
+      const muf = cyl(0.075, 0.6, CH, 'z', 0.2, 0.52, -0.65, body, 8); muf.rotation.x = Math.PI / 2 - 0.15;
+      // ハンドル周り（ハンドルと一緒に回る）
+      const steer = new THREE.Group(); steer.position.set(0, 1.02, 0.46); steer.rotation.x = -0.45; body.add(steer);
+      const hb = new THREE.Group(); hb.rotation.x = 0.45; steer.add(hb);
+      for (const s of [1, -1]) beam([s * 0.1, -0.69, 0.3], [s * 0.1, 0.05, -0.02], 0.045, CH, hb);
+      box(0.2, 0.04, 0.32, TANK, 0, -0.27 + 0.0, 0.3, hb).position.set(0, -0.3, 0.29);
+      beam([-0.36, 0.17, -0.07], [0.36, 0.17, -0.07], 0.035, 0x1b1c20, hb);
+      for (const s of [1, -1]) {
+        cyl(0.03, 0.12, 0x1b1c20, 'x', s * 0.33, 0.17, -0.07, hb, 6);
+        beam([s * 0.2, 0.17, -0.07], [s * 0.3, 0.38, -0.1], 0.02, 0x1b1c20, hb);
+        box(0.13, 0.08, 0.02, 0x1b1c20, s * 0.3, 0.41, -0.1, hb); box(0.11, 0.06, 0.01, 0x9fb7cc, s * 0.3, 0.41, -0.112, hb);
+        L[s > 0 ? 'wl' : 'wr'].push(lamp(0x8a5a1a, 0.08, 0.05, 0.06, s * 0.2, -0.05, 0.12, hb));
+      }
+      cyl(0.11, 0.1, 0x24262c, 'z', 0, -0.05, 0.16, hb, 12);
+      lamp(0xe9f0f8, 0.15, 0.12, 0.01, 0, -0.05, 0.215, hb);
+      box(0.3, 0.12, 0.08, 0x1d1f24, 0, 0.12, 0.02, hb);
+      meter(0.26, 0.11, [0, 0.13, -0.02], [0, 0.55, -0.85], hb);
       // ライダー
-      box(0.5, 0.7, 0.35, 0x2f7fd1, 0, 1.4, -0.45, body);
-      const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 0), flat(0xffd23f)); head.position.set(0, 1.95, -0.4); body.add(head);
-      box(0.18, 0.18, 0.7, 0x2f7fd1, -0.3, 1.25, 0, body); box(0.18, 0.18, 0.7, 0x2f7fd1, 0.3, 1.25, 0, body);
-      wheels.push({ ...wheel(0.38, 0.14, body, 0, 0.38, 0.85), front: true });
-      wheels.push({ ...wheel(0.38, 0.14, body, 0, 0.38, -0.85), front: false });
-      // 運転席ビュー: ハンドルとタンク
-      box(1.0, 0.07, 0.07, 0x15151a, 0, 1.1, 0.5, cockpit);
-      box(0.12, 0.12, 0.12, 0x333844, -0.5, 1.15, 0.5, cockpit); box(0.12, 0.12, 0.12, 0x333844, 0.5, 1.15, 0.5, cockpit);
-      box(0.4, 0.3, 0.7, 0x22a46b, 0, 0.9, 0.2, cockpit);
-      lean.add(body, cockpit); tilt.add(lean);
-      return { root: tilt, lean, body, cockpit, wheels, bar: cockpit };
+      const rider = new THREE.Group(); body.add(rider); hide.push(rider);
+      const SUIT = 0x2f5fa8;
+      const torso = box(0.42, 0.6, 0.28, SUIT, 0, 1.45, -0.42, rider); torso.rotation.x = 0.35;
+      const helmet = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), flat(0xf2f3f5)); helmet.position.set(0, 1.86, -0.25); rider.add(helmet);
+      box(0.22, 0.08, 0.05, 0x26394f, 0, 1.86, -0.09, rider);
+      for (const s of [1, -1]) {
+        beam([s * 0.22, 1.66, -0.32], [s * 0.3, 1.32, 0.0], 0.09, SUIT, rider);
+        beam([s * 0.3, 1.32, 0.0], [s * 0.33, 1.2, 0.3], 0.08, SUIT, rider);
+        beam([s * 0.14, 1.12, -0.5], [s * 0.2, 1.02, 0.02], 0.13, 0x2a2c35, rider);
+        beam([s * 0.2, 1.02, 0.02], [s * 0.2, 0.52, -0.12], 0.11, 0x2a2c35, rider);
+        box(0.1, 0.09, 0.24, 0x1b1c20, s * 0.2, 0.47, -0.08, rider);
+      }
+      return { root, lean, body, cockpit, hide, wheels, sw: null, bar: steer, L };
     }
+
     models.car = buildCar(); models.truck = buildTruck(); models.bike = buildBike();
     for (const [x, z] of parkedSpots) {
       const p = buildCar(); p.cockpit.visible = false; p.root.position.set(x, ROAD_Y, z); p.root.rotation.y = Math.PI / 2; scene.add(p.root);
@@ -571,10 +816,10 @@
 
     // 車両ごとの物理パラメータ（mass kg, 車体の箱, 車輪）
     const PHYS = {
-      car:   { mass: 1100, half: [0.9, 0.32, 2.1], cy: 0.8, com: 0.45, radius: 0.38, rest: 0.32, stiff: 32, steerIdx: [0, 1], driveIdx: [0, 1] },
-      truck: { mass: 3500, half: [1.15, 0.7, 4.2], cy: 1.6, com: 0.7, radius: 0.55, rest: 0.38, stiff: 30, steerIdx: [0, 1], driveIdx: [2, 3, 4, 5] },
-      bike:  { mass: 230, half: [0.3, 0.35, 0.9], cy: 0.95, com: 0.35, radius: 0.38, rest: 0.25, stiff: 34, steerIdx: [0, 1], driveIdx: [2, 3],
-               wheels: [[-0.28, 0.85], [0.28, 0.85], [-0.28, -0.85], [0.28, -0.85]], visual: [0, 2] },
+      car:   { mass: 1100, half: [0.85, 0.33, 2.2], cy: 0.85, cz: 0, com: 0.45, radius: 0.33, rest: 0.3, stiff: 32, steerIdx: [0, 1], driveIdx: [0, 1] },
+      truck: { mass: 3500, half: [1.15, 0.85, 4.0], cy: 1.8, cz: -0.4, com: 0.8, radius: 0.5, rest: 0.36, stiff: 30, steerIdx: [0, 1], driveIdx: [2, 3] },
+      bike:  { mass: 230, half: [0.3, 0.4, 1.0], cy: 1.0, cz: 0, com: 0.35, radius: 0.33, rest: 0.25, stiff: 34, steerIdx: [0, 1], driveIdx: [2, 3],
+               wheels: [[-0.28, 0.72], [0.28, 0.72], [-0.28, -0.72], [0.28, -0.72]], visual: [0, 2] },
     };
     let body = null, ctrl = null, phys = null;
     const START = { x: -92, z: -4, th: Math.PI / 2 };
@@ -585,12 +830,12 @@
       body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, ROAD_Y + 0.2, at.z).setRotation(yawQ(at.th))
         .setLinearDamping(0.05).setAngularDamping(0.6).setCanSleep(false));
       const [hx, hy, hz] = P.half;
-      world.createCollider(C.cuboid(hx, hy, hz).setTranslation(0, P.cy, 0).setFriction(0.4)
+      world.createCollider(C.cuboid(hx, hy, hz).setTranslation(0, P.cy, P.cz).setFriction(0.4)
         .setMassProperties(P.mass, { x: 0, y: P.com - P.cy, z: 0 }, { x: P.mass * (hy * hy + hz * hz) / 3, y: P.mass * (hx * hx + hz * hz) / 3, z: P.mass * (hx * hx + hy * hy) / 3 }, { x: 0, y: 0, z: 0, w: 1 }), body);
       ctrl = world.createVehicleController(body);
       ctrl.indexUpAxis = 1; ctrl.setIndexForwardAxis = 2;
       const wp = P.wheels || m.wheels.map((w) => [w.steerG.position.x, w.steerG.position.z]);
-      P.connY = P.radius + P.rest + 0.08;
+      P.connY = P.radius + P.rest - 9.81 / (wp.length * P.stiff); // 静止時に設計どおりの車高になるように
       wp.forEach(([x, z], i) => {
         ctrl.addWheel({ x, y: P.connY, z }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, P.rest, P.radius);
         ctrl.setWheelSuspensionStiffness(i, P.stiff);
@@ -611,11 +856,60 @@
     function setView(v) { view = v; Object.assign(look, { yaw: 0 }, VIEW_DEF[v]); labels.forEach((l) => (l.visible = v === 2)); clouds.forEach((c) => (c.visible = v !== 2)); }
     function setVehicle(id) {
       car.id = id; vehicleId = id; car.steer = 0;
+      gear = id === 'bike' ? 'N' : 'P'; pbrake = id !== 'bike'; winker = '';
       Object.entries(models).forEach(([k, m]) => (m.root.visible = k === id));
       spawnVehicle(id, { x: car.x, z: car.z, th: car.th });
       setView(view);
     }
-    function respawn() { Object.assign(car, START); spawnVehicle(car.id, START); }
+    function respawn() { Object.assign(car, START); spawnVehicle(car.id, START); gear = car.id === 'bike' ? 'N' : 'P'; pbrake = car.id !== 'bike'; winker = ''; }
+
+    // ---------- ギア・サイドブレーキ・ウィンカー ----------
+    const brakeHeld = () => keys.has('ArrowDown') || keys.has('Space') || throttleUI < 0;
+    function shift(g) {
+      if (g === gear) return;
+      const kmh = Math.abs(car.v) * 3.6;
+      if (car.id === 'bike') { if (g === 'N' || g === 'D') gear = g; else say('バイクにバックギアはありません'); return; }
+      if (gear === 'P' && !brakeHeld()) return say('ブレーキを踏みながらシフトしてください');
+      if ((g === 'P' || g === 'R' || (gear === 'R' && g === 'D')) && kmh > 2) return say('完全に止まってからシフトしてください');
+      gear = g;
+    }
+    function togglePbrake() { if (car.id === 'bike') return; pbrake = !pbrake; tick(pbrake ? 500 : 380); }
+    const wk = { acc: 0, armed: false };
+    function setWinker(d) { winker = winker === d ? '' : d; wk.acc = 0; wk.armed = false; }
+    // ウィンカーのカチカチ音
+    let ac;
+    const tick = (f) => {
+      try {
+        ac ||= new AudioContext(); if (ac.state === 'suspended') ac.resume();
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = 'square'; o.frequency.value = f; g.gain.setValueAtTime(0.04, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.03);
+        o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.04);
+      } catch {}
+    };
+    let lastBlink = false, meterFrame = 0;
+    function updateLamps(m, t) {
+      const on = !!winker && Math.floor(t / 420) % 2 === 0;
+      if (on !== lastBlink) { lastBlink = on; blink = on; if (winker) tick(on ? 1700 : 1150); }
+      const L = m.L, set = (arr, lit, c) => arr.forEach((l) => l.material.color.set(lit ? c : l.userData.off));
+      set(L.wl, on && (winker === 'L' || winker === 'H'), 0xffa21a);
+      set(L.wr, on && (winker === 'R' || winker === 'H'), 0xffa21a);
+      set(L.brake, car.pedal > 0 || (gear === 'P' && false), 0xff2a2a);
+      set(L.rev, gear === 'R', 0xffffff);
+      if (view === 0 && ++meterFrame % 4 === 0) drawMeter({ kmh: Math.round(Math.abs(car.v) * 3.6), gear, winker, blink: on, pbrake, bike: car.id === 'bike' });
+    }
+    // 曲がり終えてハンドルを戻したらウィンカーを自動で消す
+    let lastTh = null;
+    function winkerAuto() {
+      const th = car.th;
+      if (lastTh !== null && (winker === 'L' || winker === 'R')) {
+        let d = th - lastTh; d = Math.atan2(Math.sin(d), Math.cos(d));
+        wk.acc += d;
+        if ((winker === 'L' && wk.acc > 0.7) || (winker === 'R' && wk.acc < -0.7)) wk.armed = true;
+        if (wk.armed && Math.abs(car.steer) < 0.06) { winker = ''; wk.armed = false; }
+      }
+      lastTh = th;
+    }
+    root.__shift = shift; root.__pbrake = togglePbrake; root.__winker = setWinker;
     setVehicle('car'); setView(0);
     root.__setVehicle = setVehicle; root.__setView = setView; root.__resetCones = resetConesPhys; root.__respawn = respawn;
     root.__dbg = { car, sdf, tp: (x, z, th) => { Object.assign(car, { x, z, th }); spawnVehicle(car.id, { x, z, th }); } };
@@ -625,7 +919,11 @@
     const kd = (e) => {
       keys.add(e.code);
       if (e.code === 'KeyV') setView((view + 1) % 3);
-      if (e.code === 'KeyR') respawn();
+      if (e.code === 'KeyT') respawn();
+      if (e.repeat) return;
+      if (['KeyP', 'KeyR', 'KeyN', 'KeyD'].includes(e.code)) shift(e.code[3]);
+      if (e.code === 'KeyG') togglePbrake();
+      if (e.code === 'KeyQ') setWinker('L'); if (e.code === 'KeyE') setWinker('R'); if (e.code === 'KeyH') setWinker('H');
       if (e.code === 'Digit1') setVehicle('car'); if (e.code === 'Digit2') setVehicle('bike'); if (e.code === 'Digit3') setVehicle('truck');
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     };
@@ -655,8 +953,8 @@
     let acc = 0, frame = 0;
     function drive(dt) {
       const sp = SPEC[car.id], P = phys;
-      const kSteer = (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) - (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0);
-      const kThr = (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) - (keys.has('ArrowDown') || keys.has('KeyS') || keys.has('Space') ? 1 : 0);
+      const kSteer = (keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0);
+      const kThr = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') || keys.has('Space') ? 1 : 0);
       const sIn = Math.max(-1, Math.min(1, kSteer + steerUI)), tIn = Math.max(-1, Math.min(1, kThr + throttleUI));
       const r = body.rotation(); bq.set(r.x, r.y, r.z, r.w);
       fwd.set(0, 0, 1).applyQuaternion(bq);
@@ -664,21 +962,35 @@
       const v = lv.x * fwd.x + lv.y * fwd.y + lv.z * fwd.z;
       const t = body.translation();
       const onGrass = sdf(t.x, t.z) > 0.2;
-      // エンジン・ブレーキ（力 = 質量 × 加速度）
-      let force = 0, brake = 0, braking = false;
-      if (tIn > 0) force = v < sp.max ? P.mass * sp.acc * tIn * Math.max(0.15, 1 - v / sp.max) : 0;
-      else if (tIn < 0) {
-        if (v > 0.5) { force = -P.mass * sp.brake; braking = true; }
-        else force = v > -sp.max * 0.3 ? -P.mass * sp.acc * 0.6 : 0;
-      } else {
-        if (Math.abs(v) > 0.3) { force = -Math.sign(v) * P.mass * 1.2; braking = true; } // エンジンブレーキ
-        else brake = 0; // 坂ではそのまま下がる
+      // AT: P/R/N/D。アクセルは選んだギアの方向にしか進まない。ブレーキペダルは減速・停止保持だけ
+      const accel = Math.max(0, tIn), pedal = Math.max(0, -tIn);
+      car.pedal = pedal;
+      const dir = gear === 'D' ? 1 : gear === 'R' ? -1 : 0, HOLD = P.mass * 0.1;
+      let force = 0, hold = 0, allWheels = false;
+      if (dir) {
+        const vmax = dir > 0 ? sp.max : 3.5, vd = v * dir;
+        if (accel > 0) force = vd < vmax ? dir * P.mass * sp.acc * accel * Math.max(0.12, 1 - vd / vmax) : 0;
+        else if (!pedal && vd < 1.6 && car.id !== 'bike') force = dir * P.mass * 0.9; // クリープ
       }
+      if (!accel && Math.abs(v) > 0.3) { force -= Math.sign(v) * P.mass * (dir ? 0.7 : 0.25); allWheels = true; } // エンジンブレーキ・転がり抵抗
+      if (pedal) {
+        if (Math.abs(v) > 0.4) { force = -Math.sign(v) * P.mass * sp.brake * pedal + (accel ? 0 : 0); allWheels = true; }
+        else { force = 0; hold = HOLD; }
+      }
+      if (gear === 'P') { force = 0; hold = HOLD; }
+      if (pbrake) {
+        // サイドブレーキ: 後輪を止める。引いたまま走ると強い抵抗
+        if (Math.abs(v) > 0.4) { force -= Math.sign(v) * P.mass * 4; allWheels = true; }
+        else { force *= 0.1; hold = Math.max(hold, HOLD); }
+      }
+      if (pbrake && accel && dir && !toast) say('サイドブレーキが引かれたままです');
+      if (gear === 'N' && accel && !toast) say('ギアがニュートラルです');
+      if (gear === 'P' && accel && !toast) say('ギアがパーキングです');
       if (onGrass) force -= Math.sign(v) * P.mass * 2.5 * Math.min(1, Math.abs(v));
       const nd = P.driveIdx.length;
       for (let i = 0; i < ctrl.numWheels(); i++) {
-        ctrl.setWheelEngineForce(i, braking ? force / ctrl.numWheels() : P.driveIdx.includes(i) ? force / nd : 0);
-        ctrl.setWheelBrake(i, brake);
+        ctrl.setWheelEngineForce(i, allWheels ? force / ctrl.numWheels() : P.driveIdx.includes(i) ? force / nd : 0);
+        ctrl.setWheelBrake(i, hold);
       }
       const tgt = (sIn * sp.steer) / (1 + Math.abs(v) / sp.fall);
       car.steer += (tgt - car.steer) * Math.min(1, dt * 5);
@@ -694,6 +1006,7 @@
       if (onCurb) { if (!P.curbT) hits++; P.curbT = 45; } else if (P.curbT) P.curbT--; // 1回の乗り上げを1回と数える
       // 正面衝突（急減速）
       if (Math.abs(car.prevV) - Math.abs(car.v) > 2.5) hits++;
+      winkerAuto();
       car.prevV = car.v;
       for (const c of cones) {
         if (c.down) continue;
@@ -717,7 +1030,9 @@
       car.x = tr.x; car.y = tr.y; car.z = tr.z; car.th = Math.atan2(fwd.x, fwd.z);
       m.root.position.set(tr.x, tr.y, tr.z);
       m.root.quaternion.copy(bq);
-      m.body.visible = view !== 0; m.cockpit.visible = view === 0;
+      m.cockpit.visible = view === 0;
+      for (const o of m.hide) o.visible = view !== 0;
+      updateLamps(m, t);
       const yawRate = body.angvel().y;
       car.lean += ((-yawRate * Math.abs(car.v) * 0.045) - car.lean) * 0.1;
       if (m.lean) m.lean.rotation.z = Math.max(-0.6, Math.min(0.6, car.lean));
@@ -761,7 +1076,7 @@
         camera.position.copy(eye);
         lookE.set(look.pitch, Math.PI + look.yaw, 0);
         camera.quaternion.copy(camQ.copy(bq).multiply(lq.setFromEuler(lookE)));
-        camera.fov = 75;
+        camera.fov = 68;
       } else {
         const dist = sp.dist * look.dist * (view === 2 ? 3.2 : 1);
         const tx = car.x, ty = car.y + (view === 2 ? 0 : 1.4), tz = car.z;
@@ -817,6 +1132,7 @@
     <a class="btn btn--icon" href="#/" aria-label="一覧へ戻る">←</a>
     <span class="pill">🛞 <b>{speed}</b> km/h</span>
     <span class="pill">接触 <b>{hits}</b></span>
+    <span class="pill gearpill"><b>{gear}</b>{#if pbrake}<i class="pb">Ⓟ</i>{/if}<i class="wk" class:lit={blink && (winker === 'L' || winker === 'H')}>◀</i><i class="wk" class:lit={blink && (winker === 'R' || winker === 'H')}>▶</i></span>
     <span class="pill area">📍 <b>{area}</b></span>
     <button class="btn view" onclick={() => root.__setView((view + 1) % 3)}>👁 {VIEWS[view]}</button>
   </div>
@@ -830,15 +1146,34 @@
     <button class="vbtn" onclick={() => { root.__resetCones(); root.__respawn(); }} aria-label="発着点に戻る"><span>🏁</span><small>発着点へ</small></button>
   </div>
 
+  {#if toast}<div class="toast">{toast}</div>{/if}
+
+  <div class="signals">
+    <button class="sig" class:on={winker === 'L'} onclick={() => root.__winker('L')} aria-label="左ウィンカー">◀</button>
+    <button class="sig haz" class:on={winker === 'H'} onclick={() => root.__winker('H')} aria-label="ハザード">△</button>
+    <button class="sig" class:on={winker === 'R'} onclick={() => root.__winker('R')} aria-label="右ウィンカー">▶</button>
+  </div>
+
+  <div class="shifter">
+    {#if vehicleId !== 'bike'}
+      <button class="pbk" class:on={pbrake} onclick={() => root.__pbrake()} aria-label="サイドブレーキ">サイド<br />ブレーキ<b>{pbrake ? '引く' : '解除'}</b></button>
+    {/if}
+    <div class="gears">
+      {#each vehicleId === 'bike' ? ['N', 'D'] : ['P', 'R', 'N', 'D'] as g}
+        <button class="gbtn" class:on={gear === g} onclick={() => root.__shift(g)}>{g}</button>
+      {/each}
+    </div>
+  </div>
+
   <div class="pedals left">
     <button class="pad" class:on={pressed.l} {...L} aria-label="左">◀</button>
     <button class="pad" class:on={pressed.r} {...R} aria-label="右">▶</button>
   </div>
   <div class="pedals right">
-    <button class="pad tall brake" class:on={pressed.b} {...B} aria-label="ブレーキ/後退">B</button>
-    <button class="pad tall gas" class:on={pressed.g} {...Gp} aria-label="アクセル">▲</button>
+    <button class="pad tall brake" class:on={pressed.b} {...B} aria-label="ブレーキ">ブレーキ</button>
+    <button class="pad tall gas" class:on={pressed.g} {...Gp} aria-label="アクセル">アクセル</button>
   </div>
-  <p class="hint">画面をスワイプで視点移動 ・ キー: ←→↑↓ / V 視点 / 1-3 車種 / R 発着点</p>
+  <p class="hint">画面をスワイプで視点移動 ・ キー: ←→ ハンドル / ↑ アクセル / ↓ ブレーキ / P R N D ギア / G サイド / Q E ウィンカー / H ハザード / V 視点 / 1-3 車種 / T 発着点</p>
 </div>
 
 <style>
@@ -879,6 +1214,44 @@
   .gas { background: rgba(40, 170, 100, .75); }
   .brake { background: rgba(220, 70, 90, .75); }
   .pad.on { filter: brightness(1.4); transform: scale(.96); }
+  .gearpill { gap: 6px; }
+  .gearpill b { color: #ffd23f; font-size: var(--fs-md); }
+  .gearpill i { font-style: normal; font-size: 12px; }
+  .gearpill .pb { color: #ff5a5a; font-weight: 900; }
+  .wk { color: #2a4a33; }
+  .wk.lit { color: #2bff6a; }
+  .toast {
+    position: absolute; top: calc(var(--safe-t) + 118px); left: 50%; transform: translateX(-50%);
+    background: rgba(15, 13, 43, .82); color: #fff; padding: 8px 16px; border-radius: var(--r-pill);
+    font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; pointer-events: none; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
+  }
+  .signals {
+    position: absolute; left: calc(var(--safe-l) + 16px); bottom: calc(var(--safe-b) + 120px); display: flex; gap: 8px;
+  }
+  .sig {
+    width: 52px; height: 40px; border: 0; border-radius: var(--r-sm); cursor: pointer; font: 900 16px/1 var(--font);
+    background: rgba(15, 13, 43, .6); color: #c9a85a; box-shadow: 0 0 0 2px rgba(255, 200, 80, .35) inset;
+  }
+  .sig.haz { color: #ff7a7a; width: 44px; }
+  .sig.on { background: #ffb020; color: #1a1200; }
+  .shifter {
+    position: absolute; right: calc(var(--safe-r) + 212px); bottom: calc(var(--safe-b) + 24px);
+    display: flex; flex-direction: column; gap: 8px; align-items: stretch;
+  }
+  .gears { display: flex; flex-direction: column; background: rgba(15, 13, 43, .7); border-radius: var(--r-sm); padding: 4px; gap: 3px; }
+  .gbtn {
+    width: 52px; height: 34px; border: 0; border-radius: 8px; cursor: pointer; background: transparent; color: #8b93a5;
+    font: 900 18px/1 var(--font);
+  }
+  .gbtn.on { background: #ffd23f; color: #0f0d2b; }
+  .pbk {
+    width: 60px; border: 0; border-radius: var(--r-sm); cursor: pointer; padding: 6px 0; line-height: 1.15;
+    background: rgba(15, 13, 43, .7); color: #cfd6e4; font: 700 10px/1.15 var(--font);
+  }
+  .pbk b { display: block; margin-top: 3px; font-size: 12px; color: #8b93a5; }
+  .pbk.on { box-shadow: 0 0 0 2px #ff5a5a inset; }
+  .pbk.on b { color: #ff5a5a; }
+  .pad.tall { font-size: 15px; }
   .hint {
     position: absolute; bottom: calc(var(--safe-b) + 4px); left: 0; right: 0; text-align: center; margin: 0;
     font-size: 10px; color: rgba(15, 13, 43, .7); pointer-events: none;
