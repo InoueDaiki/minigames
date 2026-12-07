@@ -25,4 +25,5 @@ export const games = [
   { id: 'idle', title: 'Idle Cookie', desc: '放置クッキー。タップで焼いて、買い足して毎秒アップ', emoji: '🍪', color: '#f4a261', load: () => import('./Idle.svelte') },
   { id: 'mastermind', title: 'Mastermind', desc: '6色4つの並びを10回以内に推理', emoji: '🧠', color: '#a0b4ff', load: () => import('./Mastermind.svelte') },
   { id: 'bomb', title: 'Whack Bomb', desc: '🐹を叩いて💣は避ける45秒もぐらたたき', emoji: '🐹', color: '#6ee7a0', load: () => import('./Bomb.svelte') },
+  { id: 'janken-jackpot', title: 'ジャンケンマン JP', desc: '昭和のメダルゲーム復刻。勝てばルーレット、JPを狙え', emoji: '🎰', color: '#ff5a4a', load: () => import('./JankenJackpot.svelte') },
 ];
