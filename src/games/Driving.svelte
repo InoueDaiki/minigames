@@ -25,7 +25,7 @@
     truck: { L: 4.2, max: 13, acc: 3.6, brake: 9, steer: 0.5, fall: 12, eye: [-0.55, 2.35, 1.7], dist: 14, r: 1.3, off: [-2.2, 0, 2.2] },
   };
 
-  const BOUND = { x: 104, z: 80 };
+  const BOUND = { x: 108, z: 66 };
   const flat = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, flatShading: true, ...o });
 
   onMount(() => {
@@ -51,154 +51,183 @@
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
-    // ---------- コース ----------
+    // ---------- コース（実在の教習所の航空写真を参考） ----------
+    // 外周路 + 島状の植え込み(S字/クランク) + 横断歩道 + 信号。x:-100..95, z:-56..54 がアスファルト
     const obstacles = []; // {x,z,hx,hz} (AABB) / {x,z,r}
-    const roads = [];     // {x,z,w,d}
-    const G = new THREE.Mesh(new THREE.PlaneGeometry(BOUND.x * 2 + 40, BOUND.z * 2 + 40), flat(0x7fc46a));
+    const roads = [{ x: -2.5, z: -1, w: 195, d: 110 }];
+    const G = new THREE.Mesh(new THREE.PlaneGeometry(BOUND.x * 2 + 120, BOUND.z * 2 + 120), flat(0x7a8f4e));
     G.rotation.x = -Math.PI / 2;
     scene.add(G);
+    const lot = new THREE.Mesh(new THREE.BoxGeometry(195, 0.06, 110), flat(0x6d6f78));
+    lot.position.set(-2.5, 0.03, -1);
+    scene.add(lot);
+    const V3 = THREE.Vector3, M4 = THREE.Matrix4, Q = THREE.Quaternion;
+    const Y = new V3(0, 1, 0);
 
-    const ASPH = 0x55596a;
-    const road = (x, z, w, d, c = ASPH, y = 0.03) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), flat(c));
-      m.position.set(x, y, z);
-      scene.add(m);
-      if (c === ASPH) roads.push({ x, z, w, d });
+    // 白線
+    const segs = [];
+    const seg = (x1, z1, x2, z2, w = 0.18) => segs.push([(x1 + x2) / 2, (z1 + z2) / 2, Math.atan2(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1), w]);
+    const poly = (pts, closed) => { for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) seg(...pts[i], ...pts[(i + 1) % pts.length]); };
+    const rr = (x0, z0, x1, z1, r, n = 7) => {
+      const pts = [];
+      for (const [cx, cz, a0] of [[x1 - r, z0 + r, -Math.PI / 2], [x1 - r, z1 - r, 0], [x0 + r, z1 - r, Math.PI / 2], [x0 + r, z0 + r, Math.PI]])
+        for (let i = 0; i <= n; i++) { const a = a0 + (i / n) * (Math.PI / 2); pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]); }
+      return pts;
     };
-    // 外周路 + 十字路
-    road(0, -40, 139, 9); road(0, 40, 139, 9); road(-65, 0, 9, 89); road(65, 0, 9, 89);
-    road(0, 0, 139, 9); road(0, 0, 9, 89);
-    // 練習エリア
-    road(-36, -20, 52, 24); // クランク
-    road(36, -20, 52, 24);  // スラローム
-    road(-36, 20, 52, 24);  // 駐車場
-    road(36, 20, 52, 24);   // S字
-
-    // 白線 (instanced)
-    const dashes = [];
-    const junctions = [[-65, -40], [0, -40], [65, -40], [-65, 0], [0, 0], [65, 0], [-65, 40], [0, 40], [65, 40]];
-    const dashLine = (x1, z1, x2, z2) => {
-      const len = Math.hypot(x2 - x1, z2 - z1), n = Math.floor(len / 4);
-      const a = Math.atan2(x2 - x1, z2 - z1);
-      for (let i = 0; i < n; i++) {
-        const t = (i + 0.5) / n, x = x1 + (x2 - x1) * t, z = z1 + (z2 - z1) * t;
-        if (junctions.some(([jx, jz]) => Math.abs(x - jx) < 6.5 && Math.abs(z - jz) < 6.5)) continue;
-        dashes.push([x, z, a, 1.8]);
-      }
-    };
-    dashLine(-65, -40, 65, -40); dashLine(-65, 40, 65, 40); dashLine(-65, 0, 65, 0);
-    dashLine(-65, -40, -65, 40); dashLine(65, -40, 65, 40); dashLine(0, -40, 0, 40);
-    // 駐車枠・停止線
-    const stripes = [];
-    for (let i = 0; i <= 6; i++) stripes.push([-56 + i * 3, 14, 0, 5.2, 0.15]);
-    for (let i = 0; i <= 3; i++) stripes.push([-56 + i * 5.5, 27, 0, 5, 0.15]);
-    for (const [sx, sz, ry] of [[0, 6, 0], [0, -6, 0], [6, 0, 1], [-6, 0, 1]]) stripes.push([sx, sz, ry ? Math.PI / 2 : 0, 8.6, 0.5]);
-    const whiteMat = flat(0xffffff);
-    const mkInst = (list, geoFn, mat, y) => {
-      const im = new THREE.InstancedMesh(geoFn(), mat, list.length);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1);
-      list.forEach((d, i) => {
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), d[2]);
-        m.compose(new THREE.Vector3(d[0], y, d[1]), q, s);
-        im.setMatrixAt(i, m);
-      });
+    const zebra = (cx, z0, z1) => { for (let z = z0; z <= z1; z += 1) seg(cx - 1.8, z, cx + 1.8, z, 0.5); };
+    poly(rr(-90, -46, 62, 50, 12), true);
+    for (const l of [[-78, 16, -22, 16], [0, 17, 49, 17], [-68, -14, -31, -14], [-9, -23, -9, -4], [-44, 45.5, 8, 45.5], [30, 45.5, 53, 45.5],
+      [77, -40, 77, 38], [70, -36, 70, 34], [-17, -35, -9, -35], [-9, -35, -9, -25], [-18, 25, -9, 25], [-9, 25, -9, 38], [-4, 6, 4, 6], [-4, -6, -4, 6]])
+      seg(...l);
+    zebra(-90, 2, 8); zebra(-21.5, 10, 23); zebra(-1.5, 10, 23);
+    const white = flat(0xffffff);
+    {
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.02, 1), white, segs.length);
+      const m = new M4(), q = new Q();
+      segs.forEach((s, i) => { q.setFromAxisAngle(Y, s[2]); m.compose(new V3(s[0], 0.07, s[1]), q, new V3(s[4], 1, s[3])); im.setMatrixAt(i, m); });
       scene.add(im);
-    };
-    mkInst(dashes, () => new THREE.BoxGeometry(0.25, 0.02, 1.8), whiteMat, 0.07);
-    for (const s of stripes) mkInst([s], () => new THREE.BoxGeometry(s[4] > 0.3 ? s[3] : 0.15, 0.02, s[4] > 0.3 ? s[4] : s[3]), whiteMat, 0.07);
-    // 道路の縁
-    for (const [x, z, w, d] of [[0, -44.2, 139, 0.25], [0, 44.2, 139, 0.25], [-69.2, 0, 0.25, 89], [69.2, 0, 0.25, 89]]) box(w, 0.03, d, 0xffffff, x, 0.07, z, scene);
+    }
 
-    // コーン
+    // 島（縁石つき植え込み）: 円を連ねて衝突も作る
+    const discs = [];
+    const island = (pts, r, smooth = true) => {
+      const v = pts.map((p) => new V3(p[0], 0, p[1]));
+      let list;
+      if (smooth && v.length > 2) list = new THREE.CatmullRomCurve3(v).getSpacedPoints(Math.ceil(new THREE.CatmullRomCurve3(v).getLength() / (r * 0.6)));
+      else {
+        list = [];
+        for (let i = 0; i < v.length - 1; i++) { const n = Math.max(1, Math.ceil(v[i].distanceTo(v[i + 1]) / (r * 0.6))); for (let k = 0; k < n; k++) list.push(v[i].clone().lerp(v[i + 1], k / n)); }
+        list.push(v[v.length - 1]);
+      }
+      for (const p of list) { discs.push({ x: p.x, z: p.z, r }); obstacles.push({ x: p.x, z: p.z, r: r * 0.95 }); }
+    };
+    // 左上 S字
+    island([[-70, -34], [-68, -24]], 4.5);
+    island([[-52, -38], [-42, -39], [-32, -36], [-24, -31], [-20, -24]], 4);
+    island([[-40, -27], [-34, -23], [-28, -22]], 3.2);
+    // 左中 S字
+    island([[-80, -3], [-80, 6]], 4.5);
+    island([[-65, -7], [-52, -7], [-45, -3], [-35, -3], [-32, -6]], 3);
+    island([[-60, 5], [-48, 7], [-36, 5], [-27, 1], [-19, -3]], 4);
+    // 左下 クランク
+    island([[-80, 24], [-80, 32], [-72, 36], [-62, 37]], 4, true);
+    island([[-68, 23], [-52, 23], [-52, 37]], 2.6, false);
+    island([[-47, 31], [-34, 31], [-34, 38]], 2.6, false);
+    island([[-22, 26], [-22, 37]], 3.5);
+    // 中央右 クランク
+    island([[-3, -33], [-3, -3]], 3, false);
+    island([[3, -22], [24, -22]], 2.6, false);
+    island([[18, -33], [24, -33], [24, -22]], 2.2, false);
+    island([[34, -30], [34, -3], [54, -3]], 3, false);
+    island([[44, -31], [55, -25], [55, -12], [46, -12]], 3, true);
+    // 右下 S字
+    island([[-2, 25], [-2, 35]], 4);
+    island([[11, 24], [20, 25], [28, 27], [33, 32]], 3);
+    island([[24, 36], [32, 37]], 3);
+    island([[40, 24], [50, 30]], 3.5);
+    // 小島
+    island([[0, 7]], 2.5); island([[11, 7]], 2.5); island([[38, 7], [46, 7]], 2.5);
+    {
+      const curb = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 0.3, 12), flat(0xc9c6bd), discs.length);
+      const fill = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 0.1, 12), flat(0x9a7b3e), discs.length);
+      const bush = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), flat(0xffffff), discs.length);
+      const m = new M4(), q = new Q(), col = new THREE.Color();
+      const tones = [0x9c7a38, 0x7f8f45, 0xb0803a, 0x6e7d3a];
+      discs.forEach((d, i) => {
+        m.compose(new V3(d.x, 0.15, d.z), q, new V3(d.r + 0.35, 1, d.r + 0.35)); curb.setMatrixAt(i, m);
+        m.compose(new V3(d.x, 0.32, d.z), q, new V3(d.r, 1, d.r)); fill.setMatrixAt(i, m);
+        const s = 0.7 + rnd() * 0.9;
+        m.compose(new V3(d.x + (rnd() - 0.5) * d.r, 0.5, d.z + (rnd() - 0.5) * d.r), q, new V3(s, s * 0.7, s)); bush.setMatrixAt(i, m);
+        bush.setColorAt(i, col.setHex(tones[(rnd() * 4) | 0]));
+      });
+      scene.add(curb, fill, bush);
+    }
+
+    // コーン（広場のスラローム）
     const cones = [];
     const coneAt = (x, z) => cones.push({ x, z, down: false });
-    const coneLine = (x1, z1, x2, z2, step = 3) => {
-      const n = Math.max(1, Math.round(Math.hypot(x2 - x1, z2 - z1) / step));
-      for (let i = 0; i <= n; i++) coneAt(x1 + ((x2 - x1) * i) / n, z1 + ((z2 - z1) * i) / n);
-    };
-    // スラローム
-    for (let i = 0; i < 6; i++) coneAt(18 + i * 7.5, -20);
-    // クランク
-    coneLine(-60, -14, -48, -14, 3); coneLine(-60, -18, -52, -18, 4); coneLine(-48, -14, -48, -26, 3);
-    coneLine(-52, -18, -52, -30, 3); coneLine(-48, -26, -36, -26, 3); coneLine(-52, -30, -40, -30, 3);
-    coneLine(-36, -26, -36, -14, 3); coneLine(-40, -30, -40, -18, 3); coneLine(-36, -14, -22, -14, 3); coneLine(-40, -18, -22, -18, 4);
-    // S字
-    for (let i = 0; i <= 10; i++) {
-      const x = 14 + i * 4.8, z = 20 + Math.sin(i * 0.8) * 5;
-      coneAt(x, z - 2.2); coneAt(x, z + 2.2);
-    }
-    // 駐車場のポール
-    coneAt(-58, 31); coneAt(-14, 31); coneAt(-14, 9); coneAt(-58, 9);
+    for (let i = 0; i < 6; i++) coneAt(12 + i * 7, 11.5);
+    coneAt(-80, -22); coneAt(-80, -14);
     const coneGeo = new THREE.ConeGeometry(0.28, 0.75, 6); coneGeo.translate(0, 0.375, 0);
     const coneMesh = new THREE.InstancedMesh(coneGeo, flat(0xff7a2f), cones.length);
     scene.add(coneMesh);
-    const stripeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.22, 0.14, 6).translate(0, 0.4, 0), whiteMat, cones.length);
+    const stripeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.22, 0.14, 6).translate(0, 0.4, 0), white, cones.length);
     scene.add(stripeMesh);
-    const cm = new THREE.Matrix4(), cq = new THREE.Quaternion(), cp = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const cm = new M4(), cq = new Q(), cp = new V3(), one = new V3(1, 1, 1);
     function placeCone(c, i) {
-      if (c.down) {
-        cq.setFromEuler(new THREE.Euler(0, c.ry || 0, Math.PI / 2 * 0.95));
-        cp.set(c.x, 0.25, c.z);
-      } else { cq.identity(); cp.set(c.x, 0.06, c.z); }
+      if (c.down) { cq.setFromEuler(new THREE.Euler(0, c.ry || 0, Math.PI / 2 * 0.95)); cp.set(c.x, 0.25, c.z); }
+      else { cq.identity(); cp.set(c.x, 0.06, c.z); }
       cm.compose(cp, cq, one);
       coneMesh.setMatrixAt(i, cm); stripeMesh.setMatrixAt(i, cm);
     }
     const resetCones = () => { cones.forEach((c, i) => { c.down = false; placeCone(c, i); }); coneMesh.instanceMatrix.needsUpdate = stripeMesh.instanceMatrix.needsUpdate = true; hits = 0; };
     resetCones();
 
-    // 建物
+    // 建物・設備
     const building = (x, z, w, d, h, wall, roof) => {
       const g = new THREE.Group(); g.position.set(x, 0, z);
       box(w, h, d, wall, 0, h / 2, 0, g);
-      const r = new THREE.Mesh(new THREE.ConeGeometry(Math.hypot(w, d) / 2 + 0.6, h * 0.35, 4), flat(roof));
-      r.rotation.y = Math.PI / 4; r.scale.set(w / Math.hypot(w, d) * 1.4, 1, d / Math.hypot(w, d) * 1.4);
-      r.position.y = h + h * 0.175; g.add(r);
+      if (Math.max(w, d) / Math.min(w, d) > 2) box(w + 0.6, 0.5, d + 0.6, roof, 0, h + 0.25, 0, g);
+      else {
+        const r = new THREE.Mesh(new THREE.ConeGeometry(Math.hypot(w, d) / 2 + 0.6, h * 0.35, 4), flat(roof));
+        r.rotation.y = Math.PI / 4; r.scale.set(w / Math.hypot(w, d) * 1.4, 1, d / Math.hypot(w, d) * 1.4);
+        r.position.y = h + h * 0.175; g.add(r);
+      }
       for (let i = -Math.floor(w / 6); i <= Math.floor(w / 6); i++) box(2.2, 2, 0.2, 0x7fc8ff, i * 5, h * 0.55, d / 2 + 0.05, g);
       scene.add(g);
       obstacles.push({ x, z, hx: w / 2, hz: d / 2 });
-      return g;
     };
-    building(0, -62, 44, 12, 9, 0xf3efe2, 0xc8553d);          // 教習所本館
-    building(-80, -62, 20, 12, 6, 0xd9e4f0, 0x4f6d8f);        // 車庫
-    building(80, -62, 20, 12, 6, 0xd9e4f0, 0x4f6d8f);
-    building(-90, 5, 10, 22, 7, 0xf1d9b8, 0x8a5a3c);
-    building(90, 10, 10, 26, 7, 0xf1d9b8, 0x8a5a3c);
-    building(0, 64, 30, 8, 5, 0xe7e1f5, 0x6a5ca8);
-    // 看板
-    const sign = box(14, 2.2, 0.4, 0x22a46b, 0, 10.2, -55.7, scene);
-    box(12, 1.4, 0.45, 0xffffff, 0, 10.2, -55.65, scene);
-
-    // 木 (instanced)
-    const trees = [];
-    while (trees.length < 90) {
-      const x = (rnd() * 2 - 1) * (BOUND.x - 3), z = (rnd() * 2 - 1) * (BOUND.z - 3);
-      if (Math.abs(x) < 76 && Math.abs(z) < 52) continue;
-      if (obstacles.some((o) => o.hx && Math.abs(x - o.x) < o.hx + 4 && Math.abs(z - o.z) < o.hz + 4)) continue;
-      trees.push({ x, z, s: 0.8 + rnd() * 0.8 });
+    building(-88, -52, 16, 12, 9, 0xdfe9f2, 0x3f86c9);   // 青い屋根の校舎
+    building(-103, -10, 6, 36, 12, 0xe8e6e0, 0x8a8f99);  // 左のマンション
+    const solid = (x, z, w, d, h, c) => { box(w, h, d, c, x, h / 2, z, scene); obstacles.push({ x, z, hx: w / 2, hz: d / 2 }); };
+    solid(-46, 21, 12, 4.2, 3.2, 0xeef0f2);   // 路上の白いトレーラー
+    solid(-35, 51.5, 12, 3, 3, 0xeef0f2);     // 白いコンテナ
+    solid(24, -13, 2, 2, 3, 0xd94a4a);        // 赤いブース
+    box(3, 3, 3, 0x4f90c9, -70, 1.5, -24, scene);  // 島の上の小屋(青)
+    // タイヤの壁
+    {
+      const tires = [];
+      for (let x = -99.5; x < -44; x += 1.1) for (let z = 46; z < 53; z += 1.1) tires.push([x, z]);
+      const im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.48, 0.48, 0.6, 8), flat(0x3a4a3d), tires.length);
+      const m = new M4(), q = new Q();
+      tires.forEach((t, i) => { m.compose(new V3(t[0], 0.3, t[1]), q, one); im.setMatrixAt(i, m); });
+      scene.add(im);
+      obstacles.push({ x: -72, z: 49.5, hx: 28, hz: 3.8 });
     }
-    const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 5, 6).translate(0, 4.5, 0), flat(0x2f9e5a), trees.length);
-    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.4, 2, 5).translate(0, 1, 0), flat(0x8a5a35), trees.length);
-    trees.forEach((t, i) => {
-      cm.compose(new THREE.Vector3(t.x, 0, t.z), new THREE.Quaternion(), new THREE.Vector3(t.s, t.s, t.s));
-      crown.setMatrixAt(i, cm); trunk.setMatrixAt(i, cm);
-      obstacles.push({ x: t.x, z: t.z, r: 0.5 * t.s });
-    });
-    scene.add(crown, trunk);
-
+    // 信号機と外灯
+    const lamps = [];
+    for (const [x, z, axis] of [[-16, 10, 'z'], [-6, 22, 'z'], [-6, 10, 'x'], [-16, 22, 'x']]) {
+      box(0.2, 4, 0.2, 0x333333, x, 2, z, scene);
+      box(0.5, 0.5, 0.5, 0x222222, x, 4.2, z, scene);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 4), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
+      lamp.position.set(x, 4.2, z); scene.add(lamp);
+      lamps.push({ lamp, axis });
+      obstacles.push({ x, z, r: 0.3 });
+    }
+    for (const [x, z] of [[-66, -39], [-14, -35], [45, -32], [-78, 8], [-3, 34], [52, 31]]) {
+      box(0.25, 9, 0.25, 0x666b73, x, 4.5, z, scene); box(1.4, 0.3, 0.5, 0xfff3b0, x, 9, z, scene);
+      obstacles.push({ x, z, r: 0.35 });
+    }
+    // 外周の茂み・木
+    {
+      const bushes = [];
+      for (let x = -75; x < 102; x += 3.2) bushes.push({ x: x + rnd() * 2, z: -58.5 - rnd() * 4, s: 1.6 + rnd() * 1.6 });
+      for (let z = -50; z < 56; z += 4) bushes.push({ x: 98 + rnd() * 5, z: z + rnd() * 2, s: 1.4 + rnd() * 1.4 });
+      const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), flat(0xffffff), bushes.length);
+      const m = new M4(), col = new THREE.Color(), q = new Q(), tn = [0x8a7a3a, 0x6f8a3f, 0xa57c35, 0x4f7f3a];
+      bushes.forEach((b, i) => { m.compose(new V3(b.x, b.s * 0.6, b.z), q, new V3(b.s, b.s * 0.8, b.s)); im.setMatrixAt(i, m); im.setColorAt(i, col.setHex(tn[(rnd() * 4) | 0])); obstacles.push({ x: b.x, z: b.z, r: b.s * 0.8 }); });
+      scene.add(im);
+      const trees = [];
+      for (let i = 0; i < 40; i++) { const x = -100 + rnd() * 200, z = rnd() < 0.5 ? 58 + rnd() * 7 : -66 + rnd() * 5; if (!(Math.abs(z) > 57)) continue; trees.push({ x, z, s: 0.9 + rnd() * 0.7 }); }
+      const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 5, 6).translate(0, 4.5, 0), flat(0x2f9e5a), trees.length);
+      const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.4, 2, 5).translate(0, 1, 0), flat(0x8a5a35), trees.length);
+      trees.forEach((t, i) => { m.compose(new V3(t.x, 0, t.z), q, new V3(t.s, t.s, t.s)); crown.setMatrixAt(i, m); trunk.setMatrixAt(i, m); obstacles.push({ x: t.x, z: t.z, r: 0.5 * t.s }); });
+      scene.add(crown, trunk);
+    }
     // フェンス
     const fenceMat = flat(0xbfc7d1);
     for (const [x, z, w, d] of [[0, -BOUND.z, BOUND.x * 2, 0.3], [0, BOUND.z, BOUND.x * 2, 0.3], [-BOUND.x, 0, 0.3, BOUND.z * 2], [BOUND.x, 0, 0.3, BOUND.z * 2]]) {
       const f = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), fenceMat); f.position.set(x, 0.8, z); scene.add(f);
-    }
-
-    // 信号機
-    const lamps = [];
-    for (const [x, z, axis] of [[5.5, 5.5, 'z'], [-5.5, -5.5, 'z'], [-5.5, 5.5, 'x'], [5.5, -5.5, 'x']]) {
-      box(0.2, 4, 0.2, 0x333333, x, 2, z, scene);
-      const head = box(0.5, 0.5, 0.5, 0x222222, x, 4.2, z, scene);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 4), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
-      lamp.position.set(x, 4.2, z); scene.add(lamp);
-      lamps.push({ lamp, axis });
     }
     // 雲
     for (let i = 0; i < 10; i++) {
@@ -278,7 +307,7 @@
     Object.values(models).forEach((m) => { m.root.visible = false; vehicleGroup.add(m.root); });
 
     // ---------- 車両状態 ----------
-    const car = { x: -30, z: 40, th: Math.PI / 2, v: 0, steer: 0, lean: 0, id: 'car' };
+    const car = { x: -20, z: 47.5, th: Math.PI / 2, v: 0, steer: 0, lean: 0, id: 'car' };
     const look = { yaw: 0, pitch: 0, dist: 1 };
     const VIEW_DEF = [
       () => ({ pitch: 0, dist: 1 }),
@@ -319,7 +348,7 @@
     const up = (e) => ptr.delete(e.pointerId);
     canvas.addEventListener('pointerdown', down); canvas.addEventListener('pointermove', move);
     canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-    canvas.addEventListener('wheel', (e) => { look.dist = Math.min(2.2, Math.max(0.5, look.dist + e.deltaY * 0.001)); }, { passive: true });
+    canvas.addEventListener('wheel', (e) => { look.dist = Math.min(6, Math.max(0.5, look.dist + e.deltaY * 0.001)); }, { passive: true });
 
     // ---------- 物理 ----------
     const onRoad = (x, z) => roads.some((r) => Math.abs(x - r.x) <= r.w / 2 && Math.abs(z - r.z) <= r.d / 2);
@@ -413,6 +442,7 @@
         if (view === 2) camera.rotateZ(0);
         camera.fov = 60;
       }
+      scene.fog.near = view === 2 ? 600 : 80; scene.fog.far = view === 2 ? 900 : 260;
       camera.updateProjectionMatrix();
     }
     const resize = () => {
