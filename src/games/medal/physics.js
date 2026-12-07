@@ -371,35 +371,33 @@ export function createSim(RAPIER, hooks = {}) {
     info.set(col.handle, 'tower');
     T.body = body; T.col = col;
   }
-  // 剛体を使わない時: 1段ずつ実際のコインを置いていく
-  function placeTowerLayer(i) {
-    for (const c of TL.coins) {
-      if (c.layer !== i) continue;
-      const coin = makeCoin(C.towerX + c.x, sim.elevY + c.y + TL.H / 2 + 0.002, C.towerZ + c.z, { rot: rot0(c.yaw) });
-      coin.tower = true;
-    }
-  }
-  function breakTower(RT) {
+  // 剛体を、同じ位置・速度の1枚ずつのコインにばらす
+  function dissolve(RT) {
     const t = RT.body.translation(), q = RT.body.rotation(), v = RT.body.linvel(), w = RT.body.angvel();
     info.delete(RT.col.handle);
     world.removeRigidBody(RT.body);
-    sim.rigidTowers.splice(sim.rigidTowers.indexOf(RT), 1);
     for (const c of TL.coins) {
       const r = qrot(q, c);
       const coin = makeCoin(t.x + r.x, t.y + r.y, t.z + r.z, { rot: qmul(q, rot0(c.yaw)) });
       coin.body.setLinvel({ x: v.x + w.y * r.z - w.z * r.y, y: v.y + w.z * r.x - w.x * r.z, z: v.z + w.x * r.y - w.y * r.x }, true);
       coin.body.setAngvel(w, true);
+      coin.tower = true;
     }
+    return t;
+  }
+  function breakTower(RT) {
+    sim.rigidTowers.splice(sim.rigidTowers.indexOf(RT), 1);
+    const t = dissolve(RT);
     hooks.tower?.('break', { x: t.x, y: t.y, z: t.z });
   }
-  // 待機中のタワーを床下に作る（最初は一気に、2回目以降は台が下りてから1段ずつ）
+  // 待機中のタワーを床下に作る。せり上がりきるまでは1つの剛体として動かし、
+  // 上がりきったら（towerRigid でなければ）1枚ずつのコインにばらす。
   sim.elevY = readyY;
   sim.hatchOpen = 0;
   elevator.setTranslation({ x: C.towerX, y: readyY - 0.1, z: C.towerZ }, true);
   let hatchSnap = true;
   sim.tower = { phase: 'stack', t: 0, layer: 0, body: null, rigid: C.towerRigid };
-  if (sim.tower.rigid) makeRigidTower(sim.tower);
-  else for (let i = 0; i < C.towerLayers; i++) placeTowerLayer(i);
+  makeRigidTower(sim.tower);
   sim.tower.layer = C.towerLayers;
   sim.tower.phase = 'ready';
 
@@ -425,7 +423,10 @@ export function createSim(RAPIER, hooks = {}) {
       if (T.t > D + 0.3) {
         sim.elevY = 0;
         hooks.tower?.('placed', T);
-        if (T.rigid) { sim.rigidTowers.push({ body: T.body, col: T.col }); T.body = null; }
+        const RT = { body: T.body, col: T.col };
+        if (T.rigid) sim.rigidTowers.push(RT);
+        else dissolve(RT);
+        T.body = null;
         // 台の上面と同じ高さにハッチを差し込んで床にする（上のコインはそのままハッチに乗る）
         sim.hatchOpen = 0; hatchSnap = true;
         T.phase = 'lower'; T.t = 0; T.layer = 0;
@@ -433,11 +434,11 @@ export function createSim(RAPIER, hooks = {}) {
       }
     } else if (T.phase === 'lower') {
       sim.elevY = readyY * ease(Math.min(1, T.t / 1.5));
-      if (T.t > 1.6) { T.phase = 'stack'; T.t = 0; if (T.rigid) makeRigidTower(T); }
+      if (T.t > 1.6) { T.phase = 'stack'; T.t = 0; makeRigidTower(T); }
     } else if (T.phase === 'stack') {
       // 床下で次のタワーを積む（見えないので音は出さない）
       const want = Math.min(C.towerLayers, Math.floor(T.t / 0.06) + 1);
-      while (T.layer < want) { if (!T.rigid) placeTowerLayer(T.layer); T.layer++; }
+      T.layer = want;
       if (T.layer >= C.towerLayers && T.t > C.towerLayers * 0.06 + 0.5) { T.phase = 'ready'; T.t = 0; }
     }
     for (const RT of sim.rigidTowers.slice()) {

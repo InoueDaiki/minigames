@@ -529,7 +529,7 @@ export async function createGame(canvas, ui) {
         coins.setMatrixAt(n++, m4.multiplyMatrices(towerM, towerLocal[i].m));
       }
     };
-    if (T.rigid && T.body) drawTower(T.body, T.layer);
+    if (T.body) drawTower(T.body, T.layer);
     for (const RT of sim.rigidTowers) drawTower(RT.body, C.towerLayers);
     coins.count = n;
     coins.instanceMatrix.needsUpdate = true;
