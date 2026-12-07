@@ -204,14 +204,31 @@ export async function createGame(canvas, ui) {
   add(box(0.08, 2.4, oz0 - C.laneZ1), M.glass, W + 0.04, 1.2, (oz0 + C.laneZ1) / 2);
   add(box(0.08, 2.4, C.stageEdge - oz1), M.glass, W + 0.04, 1.2, (C.stageEdge + oz1) / 2);
   for (const s of [-1, 1]) add(box(0.14, 0.14, sideLen), M.chrome, s * (W + 0.05), 2.4, C.laneZ1 + sideLen / 2);
-  // タワー搬入口（アルコーブ）
-  add(box(3.1, 0.1, 3.0), M.cabinet, 6.9, 2.65, C.towerZ);
-  add(box(3.1, 2.6, 0.1), M.glass, 6.9, 1.3, oz0 - 0.1);
-  add(box(3.1, 2.6, 0.1), M.glass, 6.9, 1.3, oz1 + 0.1);
-  add(box(0.2, 2.6, 3.0), M.cabinet, 8.35, 1.3, C.towerZ);
-  add(box(3.1, 0.06, 0.06), neon('#ffd23f'), 6.9, 2.62, oz1 + 0.2);
+  // タワー搬入口（アルコーブ）。箱を持ち上げたまま出し入れするので背が高い
+  add(box(3.1, 0.1, 3.0), M.cabinet, 6.9, 4.45, C.towerZ);
+  add(box(3.2, 0.5, 3.0), M.felt, 6.9, -0.25, C.towerZ, { receive: true });
+  add(box(3.1, 4.4, 0.1), M.glass, 6.9, 2.2, oz0 - 0.1);
+  add(box(3.1, 4.4, 0.1), M.glass, 6.9, 2.2, oz1 + 0.1);
+  add(box(0.2, 4.5, 3.0), M.cabinet, 8.35, 2.25, C.towerZ);
+  add(box(3.1, 0.06, 0.06), neon('#ffd23f'), 6.9, 4.38, oz1 + 0.2);
+  // 扉は床下に沈む。沈んだ扉を隠す台の下のスカート
+  add(box(8.4 - W + 0.3, 2.8, C.stageEdge - C.stageBack), M.dark, (8.4 + W - 0.3) / 2, -1.6, (C.stageEdge + C.stageBack) / 2);
   const door = add(new RoundedBoxGeometry(0.2, 2.4, 2.8, 2, 0.05), new THREE.MeshStandardMaterial({ color: '#ffd23f', metalness: 0.6, roughness: 0.3, emissive: '#4a3300' }), W + 0.1, 1.2, C.towerZ, { shadow: true });
-  const plate = add(box(0.2, 2.4, 2.6), M.chrome, 7.8, 1.2, C.towerZ, { shadow: true });
+  // タワーを運ぶ箱（透明アクリル＋金属の縁）。原点は底面中央
+  const tbox = new THREE.Group();
+  {
+    const o = C.boxIn + C.boxT, L = (C.boxIn + C.boxT * 2) * 2, H = C.boxH, t = C.boxT * 2;
+    const acryl = new THREE.MeshStandardMaterial({ color: '#bff3ff', transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide });
+    for (const [w, d, x, z] of [[t, L, o, 0], [t, L, -o, 0], [L, t, 0, o], [L, t, 0, -o]]) {
+      add(box(w, H, d), acryl, x, H / 2, z, { parent: tbox });
+      for (const y of [0.04, H - 0.04]) add(box(w + 0.04, 0.08, d + 0.04), M.chrome, x, y, z, { parent: tbox });
+      for (const sx of [-1, 1]) {
+        if (w < d) add(box(0.1, H, 0.1), M.chrome, x, H / 2, (sx * L) / 2, { parent: tbox });
+      }
+    }
+    tbox.position.set(C.boxRest, 0.01, C.towerZ);
+    scene.add(tbox);
+  }
 
   // プッシャー
   const pusher = add(box(W * 2 - 0.16, C.pusherTop, 6), [M.cabinet, M.cabinet, M.pusher, M.cabinet, M.chrome, M.cabinet], 0, C.pusherTop / 2, 0, { shadow: true, receive: true });
@@ -314,7 +331,7 @@ export async function createGame(canvas, ui) {
     won: 0,
     over: false,
   };
-  let combo = 0, comboT = 0, lastPayoutT = 0, flash = 0, shake = 0, camPan = 0, camPanTarget = 0;
+  let combo = 0, comboT = 0, lastPayoutT = 0, flash = 0;
   let nextBall = 14, hold = false, holdT = 0, simTime = 0;
   const emit = () => ui.update({ ...state });
   const pan = (x) => Math.max(-1, Math.min(1, x / 7));
@@ -360,11 +377,10 @@ export async function createGame(canvas, ui) {
       navigator.vibrate?.([30, 40, 30]);
     },
     tower(phase) {
-      if (phase === 'start') { camPanTarget = vw / vh < 0.8 ? 1.5 : 2.2; }
       if (phase === 'open') { audio?.door(); }
-      if (phase === 'push') { audio?.rumble(3.0); shake = 3.0; }
+      if (phase === 'push') { audio?.rumble(6.2); }
+      if (phase === 'lift' || phase === 'close') { audio?.door(); }
       if (phase === 'placed') { audio?.clink(10, 1.4); burst(sim.tower.xt, 2.2, C.towerZ, 40, '#ffd23f', 3, 3); }
-      if (phase === 'end') { camPanTarget = 0; }
     },
     towerLayer(i) { audio?.towerLayer(i); },
   };
@@ -516,7 +532,7 @@ export async function createGame(canvas, ui) {
     pusherNeon.position.z = sim.pusherZ - 0.02;
     barPivot.rotation.z = sim.barAngle;
     door.position.y = sim.doorY;
-    plate.position.x = sim.plateX + 0.1;
+    tbox.position.set(sim.boxX, sim.boxY, C.towerZ);
     audio?.motor(Math.abs(Math.cos((sim.t / C.pusherT) * Math.PI * 2)));
 
     // 光の演出
@@ -529,12 +545,8 @@ export async function createGame(canvas, ui) {
     boardLight.color.setHSL(flash > 0 ? (tt * 2) % 1 : 0.9, 0.8, 0.65);
     fascia.material.emissive.setRGB(strobe * 0.3, strobe * 0.1, strobe * 0.25);
 
-    // カメラ（タワー演出中は右へパン、揺れ）
-    camPan += (camPanTarget - camPan) * Math.min(1, dt * 2.5);
-    shake = Math.max(0, shake - dt);
-    const sh = shake > 0 ? 0.04 : 0;
-    camera.position.set(camBase.x + camPan + rnd(-sh, sh), camBase.y + rnd(-sh, sh), camBase.z);
-    camera.lookAt(camTarget.x + camPan, camTarget.y, camTarget.z);
+    camera.position.copy(camBase);
+    camera.lookAt(camTarget);
 
     updateParticles(dt);
     renderer.render(scene, camera);

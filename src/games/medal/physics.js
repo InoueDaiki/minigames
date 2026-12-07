@@ -35,6 +35,8 @@ export const C = {
   ballRoll: 7,
   rampZ0: 6.2, rampH: 0.14,   // 前縁手前の上り坂（z0 から前縁まで高さ rampH まで上がる）
   towerZ: 2.71, towerLayers: 12,
+  boxRest: 6.55, boxH: 1.95, boxIn: 1.06, boxT: 0.04, boxLift: 2.05,
+  doorClosed: 1.2, doorOpen: -1.45,
   alcoveX0: 5.55,
 };
 const PUSHER_MAX = C.pusherC + C.pusherA;
@@ -63,7 +65,7 @@ export function createSim(RAPIER, hooks = {}) {
   const sim = {
     world, t: 0, acc: 0,
     coins: [], balls: [],
-    pusherZ: C.pusherC, barAngle: 0, doorY: 1.2, plateX: 7.7,
+    pusherZ: C.pusherC, barAngle: 0, doorY: 1.2, boxX: 6.55, boxY: 0.01,
     tower: null,
     bonusQueue: [], bonusTimer: 0,
     impacts: [],
@@ -105,10 +107,11 @@ export function createSim(RAPIER, hooks = {}) {
   addStatic('wall', 0.1, 1.2, (oz0 - C.laneZ1) / 2, W + 0.1, 1.2, (oz0 + C.laneZ1) / 2);
   addStatic('wall', 0.1, 1.2, (C.stageEdge - oz1) / 2, W + 0.1, 1.2, (C.stageEdge + oz1) / 2);
   // 搬入口の奥（アルコーブ）
-  addStatic('wall', 1.4, 1.2, 0.1, 6.9, 1.2, oz0 - 0.1);
-  addStatic('wall', 1.4, 1.2, 0.1, 6.9, 1.2, oz1 + 0.1);
-  addStatic('wall', 0.1, 2.5, 1.5, 8.3, 2.5, C.towerZ);
-  addStatic('wall', 1.5, 0.1, 1.5, 6.9, 2.6, C.towerZ); // 天井
+  // 箱を持ち上げたまま出し入れできるよう、アルコーブは背が高い
+  addStatic('wall', 1.4, 2.15, 0.1, 6.9, 2.15, oz0 - 0.1);
+  addStatic('wall', 1.4, 2.15, 0.1, 6.9, 2.15, oz1 + 0.1);
+  addStatic('wall', 0.1, 2.25, 1.5, 8.3, 2.25, C.towerZ);
+  addStatic('wall', 1.5, 0.1, 1.5, 6.9, 4.4, C.towerZ); // 天井
 
   // ピン
   const pins = [];
@@ -145,8 +148,14 @@ export function createSim(RAPIER, hooks = {}) {
   // タワー用のドアとプレート
   const door = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(W + 0.1, 1.2, C.towerZ));
   world.createCollider(RAPIER.ColliderDesc.cuboid(0.1, 1.2, 1.4).setFriction(0.1), door);
-  const plate = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(7.7, 1.2, C.towerZ));
-  world.createCollider(RAPIER.ColliderDesc.cuboid(0.1, 1.2, 1.3).setFriction(0.15), plate);
+  // タワーを入れて運ぶ箱（上下が開いた4面の枠）。原点は箱の底面中央。
+  const tbox = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(C.boxRest, 0.01, C.towerZ));
+  {
+    const o = C.boxIn + C.boxT, hy = C.boxH / 2, hl = C.boxIn + C.boxT * 2;
+    for (const [hx, hz, x, z] of [[C.boxT, hl, o, 0], [C.boxT, hl, -o, 0], [hl, C.boxT, 0, o], [hl, C.boxT, 0, -o]]) {
+      world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, hy, z).setFriction(0.02).setRestitution(0), tbox);
+    }
+  }
 
   // ---------- コイン / ボール ----------
   let nextId = 1;
@@ -282,7 +291,7 @@ export function createSim(RAPIER, hooks = {}) {
   sim.startTower = () => {
     if (sim.tower) return false;
     const xt = rnd(-1.2, 3.0);
-    sim.tower = { phase: 'stack', t: 0, layer: 0, xt, coins: [], from: 7.7, to: 0 };
+    sim.tower = { phase: 'stack', t: 0, layer: 0, xt, coins: [] };
     hooks.tower?.('start', sim.tower);
     return true;
   };
@@ -297,7 +306,7 @@ export function createSim(RAPIER, hooks = {}) {
       while (T.layer < want) {
         const y = C.coinHH + 0.004 + T.layer * (C.coinHH * 2 + 0.006);
         for (const dx of [-0.51, 0.51]) for (const dz of [-0.51, 0.51]) {
-          const c = makeCoin(6.55 + dx, y, C.towerZ + dz, { flat: true });
+          const c = makeCoin(C.boxRest + dx, y, C.towerZ + dz, { flat: true });
           c.tower = true;
           T.coins.push(c);
         }
@@ -319,23 +328,29 @@ export function createSim(RAPIER, hooks = {}) {
           }
         }
       }
-      sim.doorY = 1.2 + 2.5 * ease(Math.min(1, T.t / 0.6));
-      if (T.t > 0.7) { T.phase = 'push'; T.t = 0; hooks.tower?.('push', T); }
+      sim.doorY = C.doorClosed + (C.doorOpen - C.doorClosed) * ease(Math.min(1, T.t / 0.8));
+      if (T.t > 0.9) { T.phase = 'push'; T.t = 0; hooks.tower?.('push', T); }
     } else if (T.phase === 'push') {
-      // タワー右端 = 6.55+1.01 → 面が xt+1.01 の位置まで押し込む
-      const from = 7.7, to = T.xt + 1.15;
-      const D = 2.8;
-      sim.plateX = from + (to - from) * ease(Math.min(1, T.t / D));
-      if (T.t > D + 0.35) { T.phase = 'retract'; T.t = 0; T.to = sim.plateX; hooks.tower?.('placed', T); }
+      // 箱ごとゆっくり押し出す
+      const D = 6.0;
+      sim.boxX = C.boxRest + (T.xt - C.boxRest) * ease(Math.min(1, T.t / D));
+      if (T.t > D + 0.5) { T.phase = 'lift'; T.t = 0; hooks.tower?.('lift', T); }
+    } else if (T.phase === 'lift') {
+      // 箱だけ真上に抜いて、タワーを残す
+      sim.boxY = 0.01 + C.boxLift * ease(Math.min(1, T.t / 1.6));
+      if (T.t > 1.8) { T.phase = 'retract'; T.t = 0; hooks.tower?.('placed', T); }
     } else if (T.phase === 'retract') {
-      sim.plateX = T.to + (7.7 - T.to) * ease(Math.min(1, T.t / 0.7));
-      if (T.t > 0.8) { T.phase = 'close'; T.t = 0; }
+      sim.boxX = T.xt + (C.boxRest - T.xt) * ease(Math.min(1, T.t / 3.0));
+      if (T.t > 3.1) { T.phase = 'lower'; T.t = 0; }
+    } else if (T.phase === 'lower') {
+      sim.boxY = 0.01 + C.boxLift * (1 - ease(Math.min(1, T.t / 1.0)));
+      if (T.t > 1.1) { T.phase = 'close'; T.t = 0; hooks.tower?.('close', T); }
     } else if (T.phase === 'close') {
-      sim.doorY = 3.7 - 2.5 * ease(Math.min(1, T.t / 0.6));
-      if (T.t > 0.7) { sim.tower = null; hooks.tower?.('end'); }
+      sim.doorY = C.doorOpen + (C.doorClosed - C.doorOpen) * ease(Math.min(1, T.t / 0.8));
+      if (T.t > 0.9) { sim.tower = null; hooks.tower?.('end'); }
     }
     door.setNextKinematicTranslation({ x: W + 0.1, y: sim.doorY, z: C.towerZ });
-    plate.setNextKinematicTranslation({ x: sim.plateX + 0.1, y: 1.2, z: C.towerZ });
+    tbox.setNextKinematicTranslation({ x: sim.boxX, y: sim.boxY, z: C.towerZ });
   }
 
   // ---------- 1ステップ ----------
