@@ -102,9 +102,9 @@
   .score .pill { min-height: 44px; padding: 0 var(--s-3); }
   .score b { font-size: var(--fs-lg); font-weight: 900; }
   .stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
-  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; }
+  .board { position: relative; width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); }
   .grid {
-    width: 100%; height: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3);
+    width: 100%; height: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: var(--s-3);
     padding: var(--s-3); box-sizing: border-box; background: var(--surface); border-radius: var(--r-md);
     box-shadow: var(--lift), 0 0 0 3px var(--line);
   }
@@ -113,7 +113,7 @@
     background: var(--bg-deep); border: 3px solid var(--line); border-radius: 50%; cursor: pointer;
     font-size: min(14cqw, 14cqh); touch-action: none;
   }
-  .mole { animation: pop .15s ease-out; }
+  .mole { line-height: 1; animation: pop .15s ease-out; }
   .mole.bomb { filter: drop-shadow(0 0 6px var(--danger)); }
   @keyframes pop { from { transform: translateY(100%) scale(.6); } to { transform: none; } }
   .over {

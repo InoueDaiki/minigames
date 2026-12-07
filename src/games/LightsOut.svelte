@@ -79,10 +79,10 @@
   .score .pill { min-height: 44px; padding: 0 var(--s-4); }
   .score b { font-size: var(--fs-lg); font-weight: 900; }
   .stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
-  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; }
+  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; min-width: 0; min-height: 0; }
   .grid {
     width: 100%; height: 100%; display: grid; gap: var(--s-2); padding: var(--s-2);
-    grid-template: repeat(5, 1fr) / repeat(5, 1fr);
+    grid-template: repeat(5, minmax(0, 1fr)) / repeat(5, minmax(0, 1fr));
     background: var(--surface); border-radius: var(--r-md); box-shadow: 0 0 0 3px var(--line);
   }
   .cell {

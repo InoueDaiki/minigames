@@ -143,5 +143,5 @@
   .over h2 { font-size: var(--fs-xl); font-weight: 900; }
   .over p { color: var(--text-dim); }
   .hint { text-align: center; color: var(--text-dim); font-size: var(--fs-sm); }
-  .board { position: relative; width: min(100cqw, 80cqh); aspect-ratio: 4 / 5; }
+  .board { position: relative; width: min(100cqw, 80cqh); aspect-ratio: 4 / 5; min-width: 0; min-height: 0; }
 </style>

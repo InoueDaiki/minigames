@@ -159,7 +159,7 @@
   .score .pill { min-height: 44px; padding: 0 var(--s-4); }
   .score b { font-size: var(--fs-lg); font-weight: 900; }
   .stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
-  .board { position: relative; width: min(100cqw, 50cqh); aspect-ratio: 1 / 2; }
+  .board { position: relative; width: min(100cqw, 50cqh); aspect-ratio: 1 / 2; min-width: 0; min-height: 0; }
   canvas {
     width: 100%; height: 100%; display: block;
     background: var(--surface); border-radius: var(--r-md);
@@ -172,7 +172,7 @@
   }
   .over h2 { font-size: var(--fs-xl); font-weight: 900; }
   .over p { color: var(--text-dim); }
-  .pad { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-2); }
+  .pad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2); }
   .pad .btn { min-height: 52px; font-size: var(--fs-lg); }
   .hint { text-align: center; color: var(--text-dim); font-size: var(--fs-sm); }
 </style>

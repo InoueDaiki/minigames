@@ -140,10 +140,10 @@
   .score b { font-size: var(--fs-lg); font-weight: 900; }
   .on { background: var(--accent); color: var(--on-accent); }
   .stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
-  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; }
+  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; min-width: 0; min-height: 0; }
   .grid {
     width: 100%; height: 100%; display: grid; gap: 2px; padding: 2px;
-    grid-template: repeat(9, 1fr) / repeat(9, 1fr);
+    grid-template: repeat(9, minmax(0, 1fr)) / repeat(9, minmax(0, 1fr));
     background: var(--surface); border-radius: var(--r-md); box-shadow: 0 0 0 3px var(--line);
   }
   .cell {
