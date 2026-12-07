@@ -26,4 +26,5 @@ export const games = [
   { id: 'mastermind', title: 'Mastermind', desc: '6色4つの並びを10回以内に推理', emoji: '🧠', color: '#a0b4ff', load: () => import('./Mastermind.svelte') },
   { id: 'bomb', title: 'Whack Bomb', desc: '🐹を叩いて💣は避ける45秒もぐらたたき', emoji: '🐹', color: '#6ee7a0', load: () => import('./Bomb.svelte') },
   { id: 'sudoku', title: 'Sudoku', desc: '9x9の数独。3段階の難易度、メモ機能・途中保存つき', emoji: '✏️', color: '#7fd8ff', load: () => import('./Sudoku.svelte') },
+  { id: 'janken-jackpot', title: 'ジャンケンマン JP', desc: '昭和のメダルゲーム復刻。勝てばルーレット、JPを狙え', emoji: '🎰', color: '#ff5a4a', load: () => import('./JankenJackpot.svelte') },
 ];
