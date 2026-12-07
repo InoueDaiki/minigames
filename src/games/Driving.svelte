@@ -34,12 +34,12 @@
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x9fd8ff);
-    scene.fog = new THREE.Fog(0x9fd8ff, 80, 260);
+    scene.background = new THREE.Color(0x6ec3ff);
+    scene.fog = new THREE.Fog(0x8fd2ff, 90, 280);
     const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 600);
     camera.rotation.order = 'YXZ';
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x6a8a55, 1.5));
-    const sun = new THREE.DirectionalLight(0xfff2d6, 2.0);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x4f8f3f, 1.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.5);
     sun.position.set(60, 100, 40);
     scene.add(sun);
 
@@ -127,10 +127,26 @@
     // --- 発着点
     const startArea = rect(-99, -32, -88, 8);
     // --- S字（幅5.2m）: 西の道路(C) → 外周の北側へ抜ける
-    const sCurve = path([[-72, -15], [-72, -22], [-66, -29.5], [-57, -30], [-50, -24], [-42, -21], [-34, -26], [-29, -33], [-29, -39]], 2.6, true);
+    const sPts = [];
+    for (let z = -15; z > -27; z -= 1) sPts.push([-72, z]);
+    const arc = (cx, cz, a0, a1) => { const n = Math.ceil(Math.abs(a1 - a0) * 6 / 0.5); for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; sPts.push([cx + 6 * Math.cos(a), cz + 6 * Math.sin(a)]); } };
+    arc(-66, -27, Math.PI, 2 * Math.PI);  // 右へ半周（北側を回る）
+    arc(-54, -27, Math.PI, 0);            // 左へ半周（南側を回る）
+    for (let z = -28; z >= -39; z -= 1) sPts.push([-48, z]);
+    const sCurve = path(sPts, 2.6, false);
     // --- クランク（幅5.6m）: 幹線(B) → 外周の南側へ抜ける
     const crankPts = [[-72, 17], [-72, 27], [-58, 27], [-58, 35], [-44, 35], [-44, 42.5]];
     const crank = crankPts.slice(0, -1).map((p, i) => rect(p[0] - 2.8, p[1] - 2.8, crankPts[i + 1][0] + 2.8 * Math.sign(crankPts[i + 1][0] - p[0] || 1), crankPts[i + 1][1] + 2.8 * Math.sign(crankPts[i + 1][1] - p[1] || 1)));
+    // 内側の角を少し丸めて、切り返さなくても曲がれるようにする
+    for (let i = 1; i < crankPts.length - 1; i++) {
+      const [px, pz] = crankPts[i];
+      const d1 = [Math.sign(px - crankPts[i - 1][0]), Math.sign(pz - crankPts[i - 1][1])];
+      const d2 = [Math.sign(crankPts[i + 1][0] - px), Math.sign(crankPts[i + 1][1] - pz)];
+      const tx = px + 2.8 * (d2[0] - d1[0]), tz = pz + 2.8 * (d2[1] - d1[1]);
+      const cx = tx + (d1[0] - d2[0]) * 1.1, cz = tz + (d1[1] - d2[1]) * 1.1;
+      const c = { k: 'c', ax: cx, az: cz, bx: cx, bz: cz, hw: 2.4, g: crank[i].g };
+      shapes.push(c);
+    }
     const crankG = crank.map((s) => s.g);
     // --- 縦列駐車の待避スペース（幹線Bの南側）
     const parallel = rect(-40, 19, -18, 22.8);
@@ -153,9 +169,9 @@
     };
 
     // ---- 地面 ----
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(BOUND.x * 2 + 160, BOUND.z * 2 + 160), flat(0x7a8f4e));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(BOUND.x * 2 + 160, BOUND.z * 2 + 160), flat(0x5fae4a));
     ground.rotation.x = -Math.PI / 2; scene.add(ground);
-    box(195, 0.04, 110, 0x8c7f4f, -2.5, 0.0, -1, scene); // 植え込み（枯れ草）
+    box(195, 0.04, 110, 0x5aa83f, -2.5, 0.0, -1, scene); // 植え込み（夏の芝）
     const ASPH = flat(0x6a6c74);
     for (const s of shapes) if (s.k === 'r' && s.draw) box(s.x1 - s.x0, 0.04, s.z1 - s.z0, ASPH, (s.x0 + s.x1) / 2, ROAD_Y - 0.02, (s.z0 + s.z1) / 2, scene);
     {
@@ -216,6 +232,12 @@
       if (s.k === 'r') {
         edge(s.x0, s.z0, s.x1, s.z0, 0, -1); edge(s.x1, s.z0, s.x1, s.z1, 1, 0);
         edge(s.x1, s.z1, s.x0, s.z1, 0, 1); edge(s.x0, s.z1, s.x0, s.z0, -1, 0);
+      } else if (s.ax === s.bx && s.az === s.bz) {
+        const n = Math.ceil((2 * Math.PI * s.hw) / 0.5);
+        for (let i = 0; i < n; i++) {
+          const a0 = (i / n) * 2 * Math.PI, a1 = ((i + 1) / n) * 2 * Math.PI, am = (a0 + a1) / 2;
+          edge(s.ax + s.hw * Math.cos(a0), s.az + s.hw * Math.sin(a0), s.ax + s.hw * Math.cos(a1), s.az + s.hw * Math.sin(a1), Math.cos(am), Math.sin(am));
+        }
       } else {
         const L = Math.hypot(s.bx - s.ax, s.bz - s.az), px = -(s.bz - s.az) / L, pz = (s.bx - s.ax) / L;
         for (const sg of [1, -1]) edge(s.ax + px * s.hw * sg, s.az + pz * s.hw * sg, s.bx + px * s.hw * sg, s.bz + pz * s.hw * sg, px * sg, pz * sg);
@@ -279,8 +301,8 @@
         bushes.push([x, z, Math.min(1.5, 0.5 + rnd() * (d - 1.2) * 0.5)]);
       }
       const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), flat(0xffffff), bushes.length);
-      const m = new M4(), q = new Q(), col = new THREE.Color(), tn = [0x9c7a38, 0x7f8f45, 0xb0803a, 0x5f7d3a, 0x8a6b2f];
-      bushes.forEach(([x, z, s], i) => { m.compose(new V3(x, s * 0.4, z), q, new V3(s, s * 0.75, s)); im.setMatrixAt(i, m); im.setColorAt(i, col.setHex(tn[(rnd() * 5) | 0])); });
+      const m = new M4(), q = new Q(), col = new THREE.Color(), tn = [0x3f8f3a, 0x4fa846, 0x2f7d32, 0x6cbf4f, 0x3a9a48];
+      bushes.forEach(([x, z, s], i) => { m.compose(new V3(x, s * 0.4, z), q, new V3(s, s * 0.75, s)); im.setMatrixAt(i, m); im.setColorAt(i, col.setHex(rnd() < 0.06 ? [0xff8fc0, 0xfff07a, 0xffffff][(rnd() * 3) | 0] : tn[(rnd() * 5) | 0])); });
       scene.add(im);
     }
     // 外灯（植え込みの中）
@@ -395,7 +417,7 @@
         if (Math.abs(x - 20) < 22 && Math.abs(z - 60) < 6) continue;
         trees.push([x, z, 0.9 + rnd() * 0.7]);
       }
-      const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 5, 6).translate(0, 4.5, 0), flat(0x2f9e5a), trees.length);
+      const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 5, 6).translate(0, 4.5, 0), flat(0x2fae4f), trees.length);
       const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.4, 2, 5).translate(0, 1, 0), flat(0x8a5a35), trees.length);
       const m = new M4(), q = new Q();
       trees.forEach(([x, z, s], i) => { m.compose(new V3(x, 0, z), q, new V3(s, s, s)); crown.setMatrixAt(i, m); trunk.setMatrixAt(i, m); });
@@ -408,7 +430,7 @@
     const clouds = [];
     for (let i = 0; i < 10; i++) {
       const c = new THREE.Mesh(new THREE.IcosahedronGeometry(8 + rnd() * 6, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }));
-      c.scale.set(1.8, 0.6, 1); c.position.set((rnd() - 0.5) * 400, 70 + rnd() * 20, (rnd() - 0.5) * 300); scene.add(c); clouds.push(c);
+      c.scale.set(1.6, 1.0, 1.2); c.position.set((rnd() - 0.5) * 400, 70 + rnd() * 20, (rnd() - 0.5) * 300); scene.add(c); clouds.push(c);
     }
 
     // いまいるエリア名
@@ -547,7 +569,7 @@
     let gateClosed = false;
     function collide(sp) {
       const fx = Math.sin(car.th), fz = Math.cos(car.th);
-      let touched = false;
+      let touched = false, sx = 0, sz = 0;
       const dyn = gateClosed ? gates.map((g) => g.ob) : [];
       for (const o of sp.off) {
         for (let it = 0; it < 3; it++) {
@@ -574,7 +596,7 @@
             if (p > pen) { pen = p; nx = px; nz = pz; }
           }
           if (pen <= 0.001) break;
-          car.x += nx * pen; car.z += nz * pen; touched = true;
+          car.x += nx * pen; car.z += nz * pen; touched = true; sx += nx * pen; sz += nz * pen;
         }
         for (let i = 0; i < cones.length; i++) {
           const c = cones[i]; if (c.down) continue;
@@ -585,7 +607,12 @@
           }
         }
       }
-      if (touched) { car.v *= 0.9; if (!car.contact) hits++; }
+      if (touched) {
+        // 正面からぶつかると止まり、こすっただけなら壁に沿って滑る
+        const nl = Math.hypot(sx, sz) || 1, dot = Math.abs(fx * sx + fz * sz) / nl;
+        car.v *= 1 - 0.6 * dot * dot - 0.01;
+        if (!car.contact) hits++;
+      }
       car.contact = touched;
     }
     let frame = 0;
@@ -728,7 +755,7 @@
 
 <style>
   .game {
-    position: fixed; inset: 0; z-index: 10; background: #9fd8ff;
+    position: fixed; inset: 0; z-index: 10; background: #6ec3ff;
     touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden;
   }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
