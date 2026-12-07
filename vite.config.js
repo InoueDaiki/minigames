@@ -8,7 +8,10 @@ export default defineConfig({
     svelte(),
     VitePWA({
       registerType: 'autoUpdate',
-      workbox: { globPatterns: ['**/*.{js,css,html,png,svg,webmanifest}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,png,svg,webmanifest}'],
+        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024, // Rapier(WASM 内蔵) もオフライン用にキャッシュ
+      },
       manifest: {
         name: 'Mini Games',
         short_name: 'MiniGames',

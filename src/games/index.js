@@ -1,5 +1,6 @@
 // ゲームを追加するときはここに1件足すだけ（README 参照）
 export const games = [
+  { id: 'medal-pusher', title: 'Medal Pusher', desc: '3Dメダルプッシャー。バーの振れを読んで投入、ボールでジャックポット', emoji: '🪙', color: '#ffd23f', load: () => import('./MedalPusher.svelte') },
   { id: 'snake', title: 'Snake', desc: '定番のヘビゲーム。スワイプで操作', emoji: '🐍', color: '#5ef0b0', load: () => import('./Snake.svelte') },
   { id: '2048', title: '2048', desc: 'スワイプでタイルを合体させて数字を大きくする', emoji: '🔢', color: '#ffd166', load: () => import('./Game2048.svelte') },
   { id: 'memory', title: 'Memory', desc: '絵文字の神経衰弱。少ない手数でクリア', emoji: '🃏', color: '#5ee6a8', load: () => import('./Memory.svelte') },
