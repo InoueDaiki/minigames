@@ -29,14 +29,26 @@ export const C = {
   pinPitch: 2.1,
   pinR: 0.12,
 
-  coinR: 0.5, coinHH: 0.08,
+  coinR: 0.5, coinHH: 0.065,
   ballSmall: 0.55, ballBig: 0.8,
 
   ballRoll: 7,
+  rampZ0: 6.2, rampH: 0.14,   // 前縁手前の上り坂（z0 から前縁まで高さ rampH まで上がる）
   towerZ: 2.71, towerLayers: 12,
   alcoveX0: 5.55,
 };
 const PUSHER_MAX = C.pusherC + C.pusherA;
+
+// 上り坂の板の姿勢（物理と描画で共用）
+export function rampPose() {
+  const dz = C.stageEdge - C.rampZ0, h = C.rampH, a = Math.atan2(h, dz), hy = 0.2;
+  const ny = Math.cos(a), nz = -Math.sin(a); // 坂の上面の法線
+  return {
+    hy, hz: Math.hypot(dz, h) / 2, angle: -a,
+    x: 0, y: h / 2 - hy * ny, z: (C.rampZ0 + C.stageEdge) / 2 - hy * nz,
+    q: { x: Math.sin(-a / 2), y: 0, z: 0, w: Math.cos(-a / 2) },
+  };
+}
 
 const rotX90 = { x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 };
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -71,6 +83,13 @@ export function createSim(RAPIER, hooks = {}) {
   const W = C.halfW;
   // ステージ床（右の搬入口まで延長）
   addStatic('floor', 6.7, 0.25, 4.5, 1.55, -0.25, 3.0, { friction: 0.6, rest: 0.1 });
+  // 前縁手前の上り坂: 傾けた板の上面を坂にする
+  {
+    const r = rampPose();
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(r.x, r.y, r.z).setRotation(r.q));
+    const col = world.createCollider(RAPIER.ColliderDesc.cuboid(W, r.hy, r.hz).setFriction(0.6).setRestitution(0.1), body);
+    info.set(col.handle, 'floor');
+  }
   // ステージの前の受け皿
   addStatic('tray', 6.7, 0.25, 2.0, 1.55, -2.7, 8.5, { friction: 0.6, rest: 0.1 });
   // ピン盤の奥壁（床から天井まで）と手前ガラス（下端 boardBottom から）

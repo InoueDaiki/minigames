@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { createSim, C } from './physics.js';
+import { createSim, C, rampPose } from './physics.js';
 import { createAudio } from './audio.js';
 
 const MAX_COINS = 900;
@@ -148,7 +148,12 @@ export async function createGame(canvas, ui) {
   // ステージ床
   add(box(W * 2, 0.5, C.stageEdge - C.stageBack + 0.2), M.felt, 0, -0.25, (C.stageEdge + C.stageBack) / 2 - 0.1, { receive: true });
   // 前縁の金属リップ + LED
-  add(box(W * 2 + 0.4, 0.12, 0.25), M.chrome, 0, -0.04, C.stageEdge - 0.08);
+  {
+    const r = rampPose();
+    const ramp = add(box(W * 2, r.hy * 2, r.hz * 2), M.felt, r.x, r.y, r.z, { receive: true });
+    ramp.rotation.x = r.angle;
+  }
+  add(box(W * 2 + 0.4, 0.12, 0.25), M.chrome, 0, C.rampH - 0.04, C.stageEdge - 0.08);
   const edgeNeon = add(box(W * 2, 0.06, 0.06), neon('#ffd23f'), 0, -0.2, C.stageEdge + 0.06);
   // 受け皿（暗い穴）とフロントパネル
   add(box(W * 2 + 1.2, 0.3, 2.6), M.dark, 0, -3.0, C.stageEdge + 1.3);
