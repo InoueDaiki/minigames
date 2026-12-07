@@ -6,6 +6,7 @@
 
   // ジャンケンマン ジャックポット（昭和〜平成のメダルゲーム風）
   // 勝つとルーレットのランプが流れて止まり、その数字×BET枚の払い出し。
+  // あいこは「あいこで…しょ」で BET なしのまま決着がつくまで続く。
   // 一番上の 50（JP バッジの真下）に止まると、ためたジャックポット全額。
   const KEY = 'jjp-state';
   // 実機写真から読んだ並び。12時の 50 から時計回り
@@ -57,30 +58,76 @@
     return idx[(Math.random() * idx.length) | 0];
   }
 
-  function pick(i) {
-    if (phase !== 'idle') return;
-    if (medals < bet) { msg = 'メダルが足りません'; return; }
+  // ---- 掛け声（ブラウザの音声合成。声を高く速めにして子供っぽく）
+  const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+  let voice;
+  function jaVoice() {
+    if (voice !== undefined) return voice;
+    const vs = synth?.getVoices() || [];
+    if (!vs.length) return null; // まだ読み込み中。次の呼び出しで再取得
+    voice = vs.find((v) => /^ja/i.test(v.lang) && /Kyoko|Haruka|Nanami|Google/i.test(v.name))
+         || vs.find((v) => /^ja/i.test(v.lang)) || null;
+    return voice;
+  }
+  // 読み終わり（または目安時間）で解決。最低 minMs は待つ
+  function say(text, minMs = 0) {
+    const wait = new Promise((r) => later(r, minMs));
+    if (!sound || !synth) return wait;
+    const spoken = new Promise((resolve) => {
+      try {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ja-JP'; u.pitch = 1.9; u.rate = 1.15; u.volume = 1;
+        const v = jaVoice(); if (v) u.voice = v;
+        u.onend = u.onerror = () => resolve();
+        later(resolve, 400 + text.length * 260); // onend が来ない端末向けの保険
+        synth.cancel(); synth.speak(u);
+      } catch { resolve(); }
+    });
+    return Promise.all([wait, spoken]);
+  }
+
+  // 最初の一手は BET してから「じゃんけん…ぽん」。あいこの後は BET なしで「しょ」
+  async function pick(i) {
+    const first = phase === 'idle';
+    if (!first && phase !== 'aiko') return;
+    if (first && medals < bet) { msg = 'メダルが足りません'; return; }
     ac?.state === 'suspended' && ac.resume();
-    medals -= bet; pool += bet; phase = 'spin'; flash = null; hit = -1; lamp = -1; gain = 0;
-    msg = 'ジャンケン…ポン！';
-    beep(440, 0.06); beep(660, 0.06, 'square', 0.08);
-    later(() => {
-      const cpu = (Math.random() * 3) | 0;
-      shown = cpu;
-      const r = (i - cpu + 3) % 3; // 0 あいこ / 2 かち / 1 まけ
-      phase = 'result';
-      if (r === 0) {
-        flash = 'draw'; msg = 'あいこ！ メダルは返却'; medals += bet; jingle([523, 523]);
-        later(done, 1100);
-      } else if (r === 1) {
-        flash = 'lose'; msg = 'まけ…'; jingle([330, 262, 196]);
-        later(done, 1200);
-      } else {
-        flash = 'win'; msg = 'かち！ ルーレットスタート'; jingle([523, 659, 784]);
-        beacon = true;
-        later(roulette, 900);
-      }
-    }, 1000);
+    if (first) { medals -= bet; pool += bet; }
+    phase = 'spin'; flash = null; hit = -1; lamp = -1; gain = 0;
+    if (first) {
+      msg = 'じゃんけん…';
+      beep(440, 0.06); beep(660, 0.06, 'square', 0.08);
+      await say('じゃんけん', 900);
+      if (phase !== 'spin') return; // 画面を離れたなど
+      msg = 'ぽん！'; say('ぽん');
+    } else {
+      msg = 'しょ！'; say('しょ');
+    }
+    beep(880, 0.08);
+    reveal(i);
+  }
+
+  function reveal(i) {
+    const cpu = (Math.random() * 3) | 0;
+    shown = cpu;
+    const r = (i - cpu + 3) % 3; // 0 あいこ / 2 かち / 1 まけ
+    phase = 'result';
+    if (r === 0) {
+      flash = 'draw'; jingle([523, 523]);
+      later(async () => {
+        phase = 'aiko'; msg = 'あいこで…　手をえらんでね';
+        await say('あいこで');
+      }, 700);
+    } else if (r === 1) {
+      flash = 'lose'; msg = 'まけ…'; jingle([330, 262, 196]);
+      later(() => say('まけ〜'), 350);
+      later(done, 1500);
+    } else {
+      flash = 'win'; msg = 'かち！ ルーレットスタート'; jingle([523, 659, 784]);
+      later(() => say('かち！'), 350);
+      beacon = true;
+      later(roulette, 1300);
+    }
   }
 
   function done() { phase = 'idle'; flash = null; lamp = -1; save(); msg = medals < bet ? 'メダルがなくなりました' : 'つぎの手をえらんでね'; }
@@ -112,6 +159,7 @@
     best = Math.max(best, medals);
     const big = jp || v >= 7;
     msg = jp ? '🎉 ジャックポット！！ 🎉' : `${v}枚 × BET${bet} ＝ ${win}枚 払い出し`;
+    if (jp) say('ジャックポット！'); else if (big) say('やったー！');
     jingle(big ? [523, 659, 784, 1047, 784, 1047, 1319] : [659, 880]);
     beacon = true;
     drop(Math.min(win, 40));
@@ -142,10 +190,10 @@
   onMount(() => {
     const iv = setInterval(() => {
       tick++;
-      if (phase === 'spin') shown = (shown + 1) % 3;
+      if (phase === 'spin' || phase === 'aiko') shown = (shown + 1) % 3;
       else if (phase === 'idle' && tick % 6 === 0) shown = (shown + 1) % 3;
     }, 80);
-    return () => { clearInterval(iv); timers.forEach(clearTimeout); save(); };
+    return () => { clearInterval(iv); timers.forEach(clearTimeout); synth?.cancel(); save(); };
   });
 </script>
 
@@ -156,7 +204,7 @@
     <a class="btn btn--icon" href="#/" aria-label="一覧へ戻る">←</a>
     <div class="score">
       <span class="pill">ベスト <b>{best}</b></span>
-      <button class="btn btn--icon" onclick={() => (sound = !sound)} aria-label="サウンド切替">{sound ? '🔊' : '🔇'}</button>
+      <button class="btn btn--icon" onclick={() => { sound = !sound; if (!sound) synth?.cancel(); }} aria-label="サウンド切替">{sound ? '🔊' : '🔇'}</button>
     </div>
   </div>
 
@@ -218,7 +266,7 @@
         <circle cx={CX} cy={CY} r={R_IN} fill="url(#jjp-led)" stroke="#2f7a3d" stroke-width="5" />
 
         <!-- LED のジャンケンマン -->
-        <g class="led" class:blink={phase === 'spin'} filter="url(#jjp-glow)">
+        <g class="led" class:blink={phase === 'spin' || phase === 'aiko'} filter="url(#jjp-glow)">
           <path d={ART.hands[shown]} />
           {#each ART.eyes as d}<path {d} class="eye" />{/each}
         </g>
@@ -240,8 +288,8 @@
         <div class="btns">
           {#each NAMES as n, i}
             <div class="bwrap">
-              <div class="lamp" class:on={phase === 'idle'}></div>
-              <button class="push" onclick={() => pick(i)} disabled={phase !== 'idle' || medals < bet} aria-label={n}></button>
+              <div class="lamp" class:on={phase === 'idle' || phase === 'aiko'}></div>
+              <button class="push" onclick={() => pick(i)} disabled={phase === 'aiko' ? false : phase !== 'idle' || medals < bet} aria-label={n}></button>
               <span class="bl">{n}</span>
             </div>
           {/each}
