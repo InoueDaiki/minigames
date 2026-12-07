@@ -10,7 +10,6 @@
   let left = $state(TIME);
   let lives = $state(LIVES);
   let over = $state(false);
-  let started = $state(false);
   let holes = $state(Array.from({ length: 9 }, () => ({ kind: '', hit: false })));
   let spawner, clock, timers = [];
 
@@ -26,7 +25,7 @@
 
   function reset() {
     stop();
-    score = 0; left = TIME; lives = LIVES; over = false; started = true;
+    score = 0; left = TIME; lives = LIVES; over = false;
     holes.forEach((h) => { h.kind = ''; h.hit = false; });
     clock = setInterval(() => { if (--left <= 0) end(); }, 1000);
     schedule();

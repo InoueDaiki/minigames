@@ -6,7 +6,7 @@
   const KEY = 'mastermind-best', LEN = 4, MAX = 10;
   const COLORS = ['#ff5d8f', '#ffd23f', '#5ee6a8', '#7cc4ff', '#b48cff', '#ff9a4d'];
 
-  let secret = [];
+  let secret = $state([]);
   let guesses = $state([]); // { code, hit, blow }
   let cur = $state([]);
   let state = $state('play'); // play | win | lose
