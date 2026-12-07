@@ -3,10 +3,10 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { createSim, C, rampPose } from './physics.js';
+import { createSim, C, rampPose, chutePose } from './physics.js';
 import { createAudio } from './audio.js';
 
-const MAX_COINS = 900;
+const MAX_COINS = 1400;
 const START_CREDITS = 50;
 const BEST_KEY = 'medal-best';
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -197,37 +197,50 @@ export async function createGame(canvas, ui) {
     mq.position.set(0, C.boardTop + 1.0, C.laneZ1 + 0.3);
     scene.add(mq);
   }
-  // ステージ横のガラス壁
+  // ステージ横のガラス壁（左は BIG ボールの入口、右はタワーの搬入口があく）
   const sideLen = C.stageEdge - C.laneZ1;
-  add(box(0.08, 2.4, sideLen), M.glass, -W - 0.04, 1.2, C.laneZ1 + sideLen / 2);
-  const oz0 = C.towerZ - 1.4, oz1 = C.towerZ + 1.4;
-  add(box(0.08, 2.4, oz0 - C.laneZ1), M.glass, W + 0.04, 1.2, (oz0 + C.laneZ1) / 2);
-  add(box(0.08, 2.4, C.stageEdge - oz1), M.glass, W + 0.04, 1.2, (C.stageEdge + oz1) / 2);
+  const glassSeg = (x, z0, z1) => add(box(0.08, 2.4, z1 - z0), M.glass, x, 1.2, (z0 + z1) / 2);
+  const gz0 = C.gateZ - C.gateHalf, gz1 = C.gateZ + C.gateHalf;
+  const oz0 = C.towerZ - C.openHalf, oz1 = C.towerZ + C.openHalf;
+  glassSeg(-W - 0.04, C.laneZ1, gz0); glassSeg(-W - 0.04, gz1, C.stageEdge);
+  glassSeg(W + 0.04, C.laneZ1, oz0); glassSeg(W + 0.04, oz1, C.stageEdge);
   for (const s of [-1, 1]) add(box(0.14, 0.14, sideLen), M.chrome, s * (W + 0.05), 2.4, C.laneZ1 + sideLen / 2);
-  // タワー搬入口（アルコーブ）。箱を持ち上げたまま出し入れするので背が高い
-  add(box(3.1, 0.1, 3.0), M.cabinet, 6.9, 4.45, C.towerZ);
-  add(box(3.2, 0.5, 3.0), M.felt, 6.9, -0.25, C.towerZ, { receive: true });
-  add(box(3.1, 4.4, 0.1), M.glass, 6.9, 2.2, oz0 - 0.1);
-  add(box(3.1, 4.4, 0.1), M.glass, 6.9, 2.2, oz1 + 0.1);
-  add(box(0.2, 4.5, 3.0), M.cabinet, 8.35, 2.25, C.towerZ);
-  add(box(3.1, 0.06, 0.06), neon('#ffd23f'), 6.9, 4.38, oz1 + 0.2);
+  // タワー搬入口（アルコーブ）。高いタワーを積むので背が高い
+  const ax0 = W + 0.2, axc = (ax0 + C.alcoveBack) / 2, aw = C.alcoveBack - ax0, ad = (C.openHalf + 0.2) * 2;
+  add(box(aw, 0.1, ad), M.cabinet, axc, 5.75, C.towerZ);
+  add(box(aw, 0.5, ad), M.felt, axc, -0.25, C.towerZ, { receive: true });
+  add(box(aw, 5.6, 0.1), M.glass, axc, 2.8, oz0 - 0.1);
+  add(box(aw, 5.6, 0.1), M.glass, axc, 2.8, oz1 + 0.1);
+  add(box(0.2, 5.8, ad), M.cabinet, C.alcoveBack + 0.1, 2.9, C.towerZ);
+  add(box(aw, 0.06, 0.06), neon('#ffd23f'), axc, 5.68, oz1 + 0.2);
   // 扉は床下に沈む。沈んだ扉を隠す台の下のスカート
-  add(box(8.4 - W + 0.3, 2.8, C.stageEdge - C.stageBack), M.dark, (8.4 + W - 0.3) / 2, -1.6, (C.stageEdge + C.stageBack) / 2);
-  const door = add(new RoundedBoxGeometry(0.2, 2.4, 2.8, 2, 0.05), new THREE.MeshStandardMaterial({ color: '#ffd23f', metalness: 0.6, roughness: 0.3, emissive: '#4a3300' }), W + 0.1, 1.2, C.towerZ, { shadow: true });
-  // タワーを運ぶ箱（透明アクリル＋金属の縁）。原点は底面中央
-  const tbox = new THREE.Group();
+  add(box(C.alcoveBack + W + 0.6, 2.8, C.stageEdge - C.stageBack), M.dark, (C.alcoveBack - W) / 2, -1.6, (C.stageEdge + C.stageBack) / 2);
+  const doorMat = new THREE.MeshStandardMaterial({ color: '#ffd23f', metalness: 0.6, roughness: 0.3, emissive: '#4a3300' });
+  const door = add(new RoundedBoxGeometry(0.2, 2.4, C.openHalf * 2 - 0.05, 2, 0.05), doorMat, W + 0.1, 1.2, C.towerZ, { shadow: true });
+  const gateDoor = add(new RoundedBoxGeometry(0.2, 2.4, C.gateHalf * 2 - 0.05, 2, 0.05), M.pinkMetal, -W - 0.1, 1.2, C.gateZ, { shadow: true });
+  // 左の入口の外のスロープ
   {
-    const o = C.boxIn + C.boxT, L = (C.boxIn + C.boxT * 2) * 2, H = C.boxH, t = C.boxT * 2;
-    const acryl = new THREE.MeshStandardMaterial({ color: '#bff3ff', transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide });
-    for (const [w, d, x, z] of [[t, L, o, 0], [t, L, -o, 0], [L, t, 0, o], [L, t, 0, -o]]) {
-      add(box(w, H, d), acryl, x, H / 2, z, { parent: tbox });
-      for (const y of [0.04, H - 0.04]) add(box(w + 0.04, 0.08, d + 0.04), M.chrome, x, y, z, { parent: tbox });
-      for (const sx of [-1, 1]) {
-        if (w < d) add(box(0.1, H, 0.1), M.chrome, x, H / 2, (sx * L) / 2, { parent: tbox });
-      }
+    const r = chutePose();
+    const g = new THREE.Group();
+    g.position.set(r.x, r.y, C.gateZ); g.rotation.z = -r.a;
+    add(box(r.hx * 2, r.hy * 2, C.gateHalf * 2 + 0.3), M.pinkMetal, 0, 0, 0, { parent: g, receive: true });
+    for (const sz of [-1, 1]) add(box(r.hx * 2, 0.8, 0.12), M.glass, 0, 0.4, sz * (C.gateHalf + 0.06), { parent: g });
+    for (const sz of [-1, 1]) add(box(r.hx * 2, 0.08, 0.14), M.chrome, 0, 0.82, sz * (C.gateHalf + 0.06), { parent: g });
+    scene.add(g);
+  }
+  // タワーを押し出すコの字（背板＋前後の腕）。原点はタワー中心の真下
+  const cradle = new THREE.Group();
+  {
+    const H = C.cradleH, o = C.cradleIn + C.cradleT, t = C.cradleT * 2, armL = 2.0;
+    const acryl = new THREE.MeshStandardMaterial({ color: '#bff3ff', transparent: true, opacity: 0.25, roughness: 0.05, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide });
+    add(box(t, H, (o + C.cradleT) * 2), acryl, o, H / 2, 0, { parent: cradle });
+    add(box(t + 0.04, 0.1, (o + C.cradleT) * 2 + 0.04), M.chrome, o, H, 0, { parent: cradle });
+    for (const sz of [-1, 1]) {
+      add(box(armL, H, t), acryl, o - armL / 2, H / 2, sz * o, { parent: cradle });
+      add(box(armL + 0.04, 0.1, t + 0.04), M.chrome, o - armL / 2, H, sz * o, { parent: cradle });
     }
-    tbox.position.set(C.boxRest, 0.01, C.towerZ);
-    scene.add(tbox);
+    cradle.position.set(C.towerRest, 0, C.towerZ);
+    scene.add(cradle);
   }
 
   // プッシャー
@@ -367,20 +380,30 @@ export async function createGame(canvas, ui) {
       audio?.bonus(b.big);
       flash = b.big ? 1.5 : 0.8;
       if (b.big) {
-        ui.banner('JACKPOT!', 'big', `ボーナス +${n} ＆ タワー`);
         sim.queueBonus(n, 0.09);
-        setTimeout(() => sim.startTower(), 900);
+        // タワーがもう立っていたら、代わりにボーナスを上乗せ
+        if (sim.tower) { ui.banner('JACKPOT!', 'big', `ボーナス +${n + 25}`); sim.queueBonus(25, 0.09); }
+        else { ui.banner('JACKPOT!', 'big', `ボーナス +${n} ＆ メダルタワー`); setTimeout(() => sim.startTower() || sim.queueBonus(25, 0.09), 900); }
       } else {
         ui.banner('BONUS!', 'small', `+${n} メダル`);
         sim.queueBonus(n);
       }
       navigator.vibrate?.([30, 40, 30]);
     },
-    tower(phase) {
+    tower(phase, info) {
       if (phase === 'open') { audio?.door(); }
-      if (phase === 'push') { audio?.rumble(6.2); }
-      if (phase === 'lift' || phase === 'close') { audio?.door(); }
-      if (phase === 'placed') { audio?.clink(10, 1.4); burst(sim.tower.xt, 2.2, C.towerZ, 40, '#ffd23f', 3, 3); }
+      if (phase === 'push') { audio?.rumble(8.2); }
+      if (phase === 'close') { audio?.door(); }
+      if (phase === 'placed') { audio?.clink(10, 1.4); burst(sim.tower.xt, 5, C.towerZ, 40, '#ffd23f', 3, 3); }
+      if (phase === 'break') {
+        const p = info;
+        ui.banner('TOWER BREAK!!', 'big', `${sim.towerLayout.coins.length} 枚のメダルが崩れ落ちる！`);
+        audio?.bonus(true); audio?.rumble(1.6);
+        for (let i = 0; i < 18; i++) audio?.clink(10, rnd(0.8, 1.4), rnd(-0.6, 0.6), i * 0.04);
+        burst(p.x, p.y, p.z, 120, '#ffd23f', 6, 4);
+        flash = 2.5;
+        navigator.vibrate?.([60, 40, 60, 40, 120]);
+      }
     },
     towerLayer(i) { audio?.towerLayer(i); },
   };
@@ -444,6 +467,11 @@ export async function createGame(canvas, ui) {
   }
 
   // ---------- ループ ----------
+  const towerM = new THREE.Matrix4();
+  const towerLocal = sim.towerLayout.coins.map((c) => ({
+    layer: c.layer,
+    m: new THREE.Matrix4().compose(new THREE.Vector3(c.x, c.y, c.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c.yaw), new THREE.Vector3(1, 1, 1)),
+  }));
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pv = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
   let last = performance.now(), raf = 0, slowFrames = 0, frames = 0, disposed = false;
 
@@ -488,7 +516,7 @@ export async function createGame(canvas, ui) {
           else if (has('pin')) audio.pin(e.v, 0.9 + (e.y / 10) * 0.4, pn);
           else if (has('bar')) audio.bar(e.v, pn);
           else if (k === 'coin|coin') audio.clink(e.v, rnd(0.9, 1.15), pn);
-          else if (has('floor') || has('pusher')) audio.land(e.v, rnd(0.9, 1.1), pn);
+          else if (has('floor') || has('pusher') || has('tower')) audio.land(e.v, rnd(0.9, 1.1), pn);
           else if (has('glass') || has('wall')) audio.clink(e.v * 0.5, 1.3, pn);
         }
       }
@@ -497,7 +525,7 @@ export async function createGame(canvas, ui) {
     if (comboT > 0) comboT -= dt;
 
     // ゲームオーバー判定: クレジット0、盤面に何もない、しばらく払い出しなし
-    if (!state.over && state.credits <= 0 && !sim.bonusQueue.length && !sim.balls.length && !sim.tower &&
+    if (!state.over && state.credits <= 0 && !sim.bonusQueue.length && !sim.balls.length && !sim.towerBusy() && !sim.gate &&
         sim.coins.every((c) => !c.locked) && simTime - lastPayoutT > 8) {
       state.over = true; emit();
     }
@@ -509,6 +537,16 @@ export async function createGame(canvas, ui) {
       const t = c.body.translation(), r = c.body.rotation();
       m4.compose(pv.set(t.x, t.y, t.z), q.set(r.x, r.y, r.z, r.w), one);
       coins.setMatrixAt(n++, m4);
+    }
+    // 立っているタワー（剛体）を構成するコイン。積み上げ中は積んだ段まで描く
+    const T = sim.tower;
+    if (T) {
+      const tp = T.body.translation(), tq = T.body.rotation();
+      towerM.compose(pv.set(tp.x, tp.y, tp.z), q.set(tq.x, tq.y, tq.z, tq.w), one);
+      for (let i = 0; i < towerLocal.length && n < MAX_COINS; i++) {
+        if (towerLocal[i].layer >= T.layer) continue;
+        coins.setMatrixAt(n++, m4.multiplyMatrices(towerM, towerLocal[i].m));
+      }
     }
     coins.count = n;
     coins.instanceMatrix.needsUpdate = true;
@@ -531,7 +569,8 @@ export async function createGame(canvas, ui) {
     pusherNeon.position.z = sim.pusherZ - 0.02;
     barPivot.rotation.z = sim.barAngle;
     door.position.y = sim.doorY;
-    tbox.position.set(sim.boxX, sim.boxY, C.towerZ);
+    cradle.position.x = sim.cradleX;
+    gateDoor.position.y = sim.gateY;
     audio?.motor(Math.abs(Math.cos((sim.t / C.pusherT) * Math.PI * 2)));
 
     // 光の演出
