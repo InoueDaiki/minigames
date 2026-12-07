@@ -357,8 +357,7 @@ export async function createGame(canvas, ui) {
       reward(b.big);
     },
     tower(phase, info) {
-      if (phase === 'start') { audio?.door(); }
-      if (phase === 'shut' || phase === 'open') { audio?.door(); }
+      if (phase === 'open') { audio?.door(); }
       if (phase === 'rise') { audio?.rumble(4.8); ui.banner('MEDAL TOWER!', 'big', 'テーブルの下からせり上がる！'); }
       if (phase === 'placed') { audio?.clink(10, 1.4); burst(C.towerX, 2.5, C.towerZ, 40, '#ffd23f', 3, 3); }
       if (phase === 'break') {
@@ -381,7 +380,7 @@ export async function createGame(canvas, ui) {
     if (big) {
       sim.queueBonus(n, 0.09);
       // タワーがもう出ていたら、代わりにボーナスを上乗せ
-      if (sim.tower) { ui.banner('JACKPOT!', 'big', `ボーナス +${n + 25}`); sim.queueBonus(25, 0.09); }
+      if (!sim.towerReady()) { ui.banner('JACKPOT!', 'big', `ボーナス +${n + 25}`); sim.queueBonus(25, 0.09); }
       else { ui.banner('JACKPOT!', 'big', `ボーナス +${n} ＆ メダルタワー`); setTimeout(() => sim.startTower() || sim.queueBonus(25, 0.09), 900); }
     } else {
       ui.banner('BONUS!', 'small', `+${n} メダル`);
@@ -522,14 +521,16 @@ export async function createGame(canvas, ui) {
     }
     // 立っているタワー（剛体）を構成するコイン。積み上げ中は積んだ段まで描く
     const T = sim.tower;
-    if (T && T.rigid && T.body) {
-      const tp = T.body.translation(), tq = T.body.rotation();
+    const drawTower = (body, layers) => {
+      const tp = body.translation(), tq = body.rotation();
       towerM.compose(pv.set(tp.x, tp.y, tp.z), q.set(tq.x, tq.y, tq.z, tq.w), one);
       for (let i = 0; i < towerLocal.length && n < MAX_COINS; i++) {
-        if (towerLocal[i].layer >= T.layer) continue;
+        if (towerLocal[i].layer >= layers) continue;
         coins.setMatrixAt(n++, m4.multiplyMatrices(towerM, towerLocal[i].m));
       }
-    }
+    };
+    if (T.rigid && T.body) drawTower(T.body, T.layer);
+    for (const RT of sim.rigidTowers) drawTower(RT.body, C.towerLayers);
     coins.count = n;
     coins.instanceMatrix.needsUpdate = true;
 
