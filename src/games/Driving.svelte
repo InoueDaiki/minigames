@@ -30,9 +30,9 @@
 
   // 車両スペック（m, m/s）
   const SPEC = {
-    car:   { L: 2.6, max: 17, acc: 6.5, brake: 9, steer: 0.6, fall: 14, eye: [-0.37, 1.2, -0.5], dist: 9, r: 0.9, off: [-1.3, 0, 1.3] },
-    bike:  { L: 1.3, max: 21, acc: 8.5, brake: 9, steer: 0.75, fall: 10, eye: [0, 1.56, -0.3], dist: 6.5, r: 0.45, off: [-0.7, 0, 0.7] },
-    truck: { L: 4.2, max: 13, acc: 3.6, brake: 7, steer: 0.6, fall: 12, eye: [-0.6, 2.5, 2.35], dist: 14, r: 1.2, off: [-2.2, -1.1, 0, 1.1, 2.2] },
+    car:   { L: 2.6, max: 17, acc: 6.5, brake: 9, steer: 0.74, fall: 14, eye: [-0.37, 1.2, -0.5], dist: 9, r: 0.9, off: [-1.3, 0, 1.3] },
+    bike:  { L: 1.3, max: 21, acc: 8.5, brake: 9, steer: 0.9, fall: 10, eye: [0, 1.56, -0.3], dist: 6.5, r: 0.45, off: [-0.7, 0, 0.7] },
+    truck: { L: 4.2, max: 13, acc: 3.6, brake: 7, steer: 0.75, fall: 12, eye: [-0.6, 2.5, 2.35], dist: 14, r: 1.2, off: [-2.2, -1.1, 0, 1.1, 2.2] },
   };
 
   const BOUND = { x: 108, z: 66 };
