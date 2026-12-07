@@ -6,8 +6,9 @@
   // ジャンケンマン ジャックポット（昭和〜平成のメダルゲーム風）
   // 勝つとルーレットが回り、止まった数字×BET枚の払い出し。JP はためたジャックポット全額。
   const KEY = 'jjp-state';
-  const SEGS = ['JP', 2, 5, 1, 20, 2, 10, 1, 50, 2, 5, 1, 20, 2, 10, 1];
-  const WEIGHTS = { 1: 65, 2: 22, 5: 7, 10: 3, 20: 1.2, 50: 0.5, JP: 0.25 };
+  // 写真の並び（上=50 から時計回り）。一番上の 50 が JP バッジの真下＝ジャックポット
+  const SEGS = [50, 1, 10, 2, 7, 1, 5, 2, 10, 1, 7, 2, 5, 1, 4, 2];
+  const WEIGHTS = { 1: 55, 2: 25, 4: 8, 5: 6, 7: 3, 10: 2, 50: 0.4 };
   const JP_BASE = 100, START = 50, SERVICE = 30;
   const NAMES = ['グー', 'チョキ', 'パー'];
 
@@ -99,12 +100,12 @@
 
   function stop(k) {
     hit = k;
-    const v = SEGS[k], jp = v === 'JP';
+    const v = SEGS[k], jp = k === 0;
     const win = jp ? pool : v * bet;
     medals += win; gain = win;
     if (jp) pool = JP_BASE;
     best = Math.max(best, medals);
-    const big = jp || v >= 10;
+    const big = jp || v >= 7;
     msg = jp ? '🎉 ジャックポット！！ 🎉' : `${v}倍！ ${win}枚 払い出し`;
     jingle(big ? [523, 659, 784, 1047, 784, 1047, 1319] : [659, 880]);
     beacon = true;
@@ -164,8 +165,17 @@
         </div>
 
         <div class="board">
-          <div class="glove l" class:lit={flash === 'win'}>かち</div>
-          <div class="glove r" class:lit={flash === 'win'}>かち</div>
+          <svg class="deco" viewBox="0 0 300 300" aria-hidden="true">
+            {#each [[40,170,-6,1.2],[260,170,186,1.2],[84,262,-62,.9],[216,262,242,.9],[104,22,200,.55],[196,22,-20,.55]] as [x,y,r,sc]}
+              <path class="bolt" d="M0 -6 L26 -16 L19 -3 L44 -8 L8 16 L15 3 Z" transform="translate({x} {y}) rotate({r}) scale({sc}) translate(-22 0)" />
+            {/each}
+            {#each [[8,6,-12],[222,6,12]] as [x,y,r], gi}
+              <g class="glv" class:lit={flash === 'win'} transform="translate({x} {y}) rotate({r} 35 35) {gi ? 'translate(70 0) scale(-1 1)' : ''}">
+                <path d="M6 66 Q-4 40 10 32 L14 10 Q17 3 22 10 L24 26 L29 2 Q33 -4 37 2 L38 26 L43 6 Q47 0 51 6 L51 30 L58 16 Q63 12 66 18 L60 44 Q70 70 44 78 Q18 82 6 66Z" />
+                <text x="34" y="52" text-anchor="middle" transform={gi ? 'translate(68 0) scale(-1 1)' : ''}>かち</text>
+              </g>
+            {/each}
+          </svg>
           <div class="heart l" class:lit={flash === 'lose'}><span>ま<br>け</span></div>
           <div class="heart r" class:lit={flash === 'draw'}><span>あ<br>い<br>こ</span></div>
 
@@ -177,7 +187,7 @@
               {#each SEGS as v, i}
                 <path d={segPath(i)} fill={i % 2 ? '#ffc928' : '#e8312a'} stroke="#fff4d6" stroke-width="1.5" class:hit={hit === i} />
                 <text x="150" y="40" transform="rotate({i * 22.5} 150 150)" text-anchor="middle" dominant-baseline="central"
-                  fill={i % 2 ? '#c4201a' : '#ffe27a'} class="num">{v}</text>
+                  fill={i % 2 ? '#c4201a' : '#fff0b0'} class="num">{v}</text>
               {/each}
             </g>
             <polygon points="150,24 140,6 160,6" fill="#fff" stroke="#17143a" stroke-width="2" />
@@ -267,10 +277,10 @@
   }
   .panel { background: #d8dbd5; border: 3px solid #fff; border-radius: 6px; padding: 8px; }
   .title { display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px 6px; font-weight: 900; font-style: italic; }
-  .t1 { color: #e8312a; font-size: 1.35rem; text-shadow: 1px 1px 0 #fff; letter-spacing: -.02em; }
-  .t2 { color: #fff; background: #e8312a; font-size: .95rem; padding: 1px 8px; border-radius: 4px; box-shadow: 2px 2px 0 #7a1010; }
+  .t1 { color: #e8312a; font-size: 1.35rem; -webkit-text-stroke: 3px #fff; paint-order: stroke fill; letter-spacing: -.02em; }
+  .t2 { color: #ffd23a; font-size: 1.05rem; -webkit-text-stroke: 3px #c4201a; paint-order: stroke fill; text-shadow: 2px 2px 0 #7a1010; }
 
-  .board { position: relative; aspect-ratio: 1; background: #f7b6c2; border-radius: 8px; overflow: hidden; }
+  .board { position: relative; aspect-ratio: 1; background: radial-gradient(circle at 50% 45%, #fbd0d8 0 55%, #f3a9b8 100%); border-radius: 8px; overflow: hidden; }
   .wheel { position: absolute; inset: 6% 8% 14%; width: 84%; height: 80%; }
   .num { font: 900 20px/1 var(--font); paint-order: stroke; stroke: rgba(0,0,0,.25); stroke-width: 2px; }
   path.hit { fill: #fff !important; }
@@ -278,6 +288,7 @@
   .led.blink { opacity: .85; }
 
   .jp {
+    clip-path: polygon(0 0,100% 0,88% 100%,12% 100%); padding-bottom: 2px;
     position: absolute; top: 2%; left: 50%; transform: translateX(-50%); z-index: 2;
     background: #ffc928; color: #c4201a; border: 3px solid #c4201a; border-radius: 6px; padding: 0 12px;
     font: 900 1.15rem/1.15 var(--font); text-align: center;
@@ -285,20 +296,21 @@
   .jp small { display: block; font-size: .65rem; color: #222; }
   .jp.lit { background: #fff; animation: blink .25s infinite alternate; }
 
-  .glove {
-    position: absolute; top: 6%; width: 22%; aspect-ratio: 1; background: #fff; border-radius: 40% 40% 50% 50%;
-    display: grid; place-items: center; font: 900 1.1rem var(--font); color: #e8312a; box-shadow: 0 0 0 3px #f2d4da;
-  }
-  .glove.l { left: 1%; transform: rotate(-14deg); } .glove.r { right: 1%; transform: rotate(14deg); }
+  .deco { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+  .wheel { z-index: 2; } .msgbar { z-index: 3; }
+  .bolt { fill: #ffc928; stroke: #e0891a; stroke-width: 2; stroke-linejoin: round; }
+  .glv path { fill: #fff; stroke: #f5cfd8; stroke-width: 6; paint-order: stroke; }
+  .glv text { fill: #e8312a; font: 900 22px var(--font); }
+  .glv.lit path { fill: #fff3a8; }
+  .glv.lit { animation: blink .25s infinite alternate; }
   .heart {
     position: absolute; bottom: 12%; width: 22%; height: 34%; background: #e8312a;
     border-radius: 50% 50% 46% 46% / 40% 40% 60% 60%; display: grid; place-items: center;
-    font: 900 1.1rem/1.1 var(--font); color: #fff; text-align: center; box-shadow: 0 0 0 3px #fff;
+    font: 900 1.3rem/1.15 var(--font); color: #fff; text-align: center; box-shadow: 0 0 0 3px #f9d3db, 0 0 0 5px #fff; text-shadow: 1px 1px 0 #7a1010, -1px -1px 0 #7a1010, 1px -1px 0 #7a1010, -1px 1px 0 #7a1010;
   }
   .heart.l { left: 1%; transform: rotate(8deg); } .heart.r { right: 1%; transform: rotate(-8deg); }
   .lit { animation: blink .25s infinite alternate; }
-  .glove.lit { background: #ffe27a; color: #c4201a; }
-  .heart.lit { background: #ffe27a; color: #c4201a; }
+  .heart.lit { background: #ffe27a; color: #c4201a; text-shadow: none; }
   @keyframes blink { to { filter: brightness(1.5) drop-shadow(0 0 8px #fff); } }
 
   .msgbar {
