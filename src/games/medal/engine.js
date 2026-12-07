@@ -473,8 +473,7 @@ export async function createGame(canvas, ui) {
     nextBall -= dt;
     if (nextBall <= 0 && !state.over) {
       const big = Math.random() < 0.3;
-      sim.spawnBall(big);
-      nextBall = rnd(22, 40);
+      nextBall = sim.spawnBall(big) ? rnd(22, 40) : 0.3;
     }
 
     sim.advance(dt);

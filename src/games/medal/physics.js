@@ -222,6 +222,7 @@ export function createSim(RAPIER, hooks = {}) {
   };
   sim.dropCoin = () => {
     if (!sim.canDrop()) return false;
+    if (!isFree(C.slotX, C.slotY, coinProbe)) return false;
     const c = makeCoin(C.slotX + rnd(-0.03, 0.03), C.slotY, C.laneC, { locked: true });
     c.body.setLinvel({ x: 0, y: -1.5, z: 0 }, true);
     sim.dispenseCooldown = 0.12;
@@ -231,20 +232,35 @@ export function createSim(RAPIER, hooks = {}) {
   };
   // ボーナスコイン: ランダムな位置から、間隔を置いて落とす
   sim.queueBonus = (n, interval = 0.11) => { sim.bonusQueue.push(...Array(n).fill(interval)); };
+  // 出現位置が空いているか（バー・ピン・他のコインやボールと重なると、押し出されて弾け飛ぶ）。
+  // 1ステップで動く分を見込んで、ひと回り大きい形で調べる。
+  const coinProbe = new RAPIER.Cylinder(C.coinHH + 0.12, C.coinR + 0.15);
+  const isFree = (x, y, shape, rot = rotX90) =>
+    !world.intersectionWithShape({ x, y, z: C.laneC }, rot, shape);
   function spawnBonusCoin() {
-    const x = rnd(-4.3, 4.3);
-    const c = makeCoin(x, 8.2 + rnd(0, 0.6), C.laneC, { locked: true });
-    c.body.setLinvel({ x: rnd(-1.2, 1.2), y: -2, z: 0 }, true);
-    c.body.setAngvel({ x: 0, y: 0, z: rnd(-4, 4) }, true);
-    hooks.bonusCoin?.(x, 8.4);
+    for (let i = 0; i < 16; i++) {
+      const x = rnd(-4.3, 4.3), y = 8.2 + rnd(0, 0.6);
+      if (!isFree(x, y, coinProbe)) continue;
+      const c = makeCoin(x, y, C.laneC, { locked: true });
+      c.body.setLinvel({ x: rnd(-1.2, 1.2), y: -2, z: 0 }, true);
+      c.body.setAngvel({ x: 0, y: 0, z: rnd(-4, 4) }, true);
+      hooks.bonusCoin?.(x, y);
+      return true;
+    }
+    return false; // 空きがなければ次のステップで出し直す
   }
   sim.spawnBall = (big) => {
-    const side = Math.random() < 0.5 ? -1 : 1;
-    const x = side * rnd(1.9, 4.0);
-    const b = makeBall(big, x, 9.0);
-    b.body.setLinvel({ x: -side * 1.0, y: -1, z: 0 }, true);
-    hooks.ballSpawn?.(b);
-    return b;
+    const probe = new RAPIER.Ball((big ? C.ballBig : C.ballSmall) + 0.15);
+    for (let i = 0; i < 12; i++) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const x = side * rnd(1.9, 4.0);
+      if (!isFree(x, 9.0, probe, { x: 0, y: 0, z: 0, w: 1 })) continue;
+      const b = makeBall(big, x, 9.0);
+      b.body.setLinvel({ x: -side * 1.0, y: -1, z: 0 }, true);
+      hooks.ballSpawn?.(b);
+      return b;
+    }
+    return null; // 空きがなければ呼び出し側が少し待って出し直す
   };
 
   // 盤面ではなくステージに初期コインを敷く
@@ -378,7 +394,10 @@ export function createSim(RAPIER, hooks = {}) {
     // ボーナスコイン投入
     if (sim.bonusQueue.length) {
       sim.bonusTimer -= dt;
-      if (sim.bonusTimer <= 0) { sim.bonusTimer = sim.bonusQueue.shift(); spawnBonusCoin(); }
+      if (sim.bonusTimer <= 0) {
+        if (spawnBonusCoin()) sim.bonusTimer = sim.bonusQueue.shift();
+        else sim.bonusTimer = 0.03;
+      }
     }
 
     world.step(eq);
