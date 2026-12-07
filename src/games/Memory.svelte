@@ -83,8 +83,8 @@
   .score b { font-size: var(--fs-lg); font-weight: 900; }
   .stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
   .board {
-    position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1;
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-2); padding: var(--s-2);
+    position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; min-width: 0; min-height: 0;
+    display: grid; grid-template: repeat(4, minmax(0, 1fr)) / repeat(4, minmax(0, 1fr)); gap: var(--s-2); padding: var(--s-2);
     background: var(--surface); border-radius: var(--r-md); box-shadow: var(--lift), 0 0 0 3px var(--line);
   }
   .card {

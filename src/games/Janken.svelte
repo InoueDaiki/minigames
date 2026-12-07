@@ -91,7 +91,7 @@
   .side small { color: var(--text-dim); font-size: var(--fs-sm); }
   .hand { font-size: 5rem; line-height: 1; }
   .msg { font-size: var(--fs-xl); font-weight: 900; color: var(--accent); }
-  .picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3); }
+  .picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
   .pick {
     font-size: 3rem; padding: var(--s-4) 0; border: 0; border-radius: var(--r-md); cursor: pointer;
     background: var(--surface-2); box-shadow: var(--lift), 0 0 0 2px var(--line); color: inherit;

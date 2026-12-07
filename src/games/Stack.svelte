@@ -117,7 +117,7 @@
   .score .pill { min-height: 44px; padding: 0 var(--s-4); }
   .score b { font-size: var(--fs-lg); font-weight: 900; }
   .stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
-  .board { position: relative; height: min(100cqh, 100cqw * 5 / 3); aspect-ratio: 3 / 5; }
+  .board { position: relative; height: min(100cqh, 100cqw * 5 / 3); aspect-ratio: 3 / 5; min-width: 0; min-height: 0; }
   canvas {
     width: 100%; height: 100%; display: block;
     background: var(--surface); border-radius: var(--r-md);

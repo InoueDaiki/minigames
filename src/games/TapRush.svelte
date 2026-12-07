@@ -110,8 +110,8 @@
   .over h2 { font-size: var(--fs-xl); font-weight: 900; }
   .over p { color: var(--text-dim); }
   .hint { text-align: center; color: var(--text-dim); font-size: var(--fs-sm); }
-  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3); width: 100%; height: 100%; }
+  .board { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; min-width: 0; min-height: 0; }
+  .grid { display: grid; grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); gap: var(--s-3); width: 100%; height: 100%; }
   .cell {
     border: 0; border-radius: var(--r-md); background: var(--surface);
     box-shadow: 0 0 0 3px var(--line); cursor: pointer; transition: background .08s;
