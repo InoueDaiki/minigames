@@ -34,11 +34,12 @@ export const C = {
 
   ballRoll: 7, ballRollBig: 4.5,
   rampZ0: 6.2, rampH: 0.14,   // 前縁手前の上り坂（z0 から前縁まで高さ rampH まで上がる）
-  // コインタワー: 中心は空洞で、周囲6列をらせん状にねじって積む。テーブル下の昇降口からせり上がる。
+  // コインタワー: 中心は空洞。六角形の角と辺の中点に交互に6枚ずつ積む。テーブル下の昇降口からせり上がる。
   towerRigid: false,                     // true: 立っている間は1つの剛体 / false: 1枚ずつ物理で積む
   towerX: 0, towerZ: 3.3,                // 昇降口の位置（プッシャーが届かないギリギリ）
-  towerLayers: 24, towerRing: 1.02, towerTwist: 0.07, towerR: 1.52,
-  hatchHalf: 1.65,                       // 昇降口（正方形）の半幅
+  // towerRing: 六角形の外接円の半径。辺の中点の段でも隣のコインと重ならないよう 1.0/cos30° 以上にする
+  towerLayers: 24, towerRing: 1.17, towerR: 1.62,
+  hatchHalf: 1.8,                       // 昇降口（正方形）の半幅
   towerBreakTilt: 0.93,                  // 剛体の時: 上向きベクトルの y がこれ未満になったら崩れる（約22°）
 };
 const PUSHER_MAX = C.pusherC + C.pusherA;
@@ -47,10 +48,12 @@ const PUSHER_MAX = C.pusherC + C.pusherA;
 export function towerLayout() {
   const pitch = C.coinHH * 2 + 0.004, H = C.towerLayers * pitch, coins = [];
   for (let i = 0; i < C.towerLayers; i++) {
-    const y = -H / 2 + pitch / 2 + i * pitch, tw = i * C.towerTwist;
+    // 偶数段は六角形の角、奇数段は辺の中点にコインの中心を置く
+    const y = -H / 2 + pitch / 2 + i * pitch, odd = i % 2 === 1;
+    const r = odd ? C.towerRing * Math.cos(Math.PI / 6) : C.towerRing;
     for (let j = 0; j < 6; j++) {
-      const a = tw + (j * Math.PI) / 3;
-      coins.push({ x: Math.cos(a) * C.towerRing, y, z: Math.sin(a) * C.towerRing, yaw: tw, layer: i });
+      const a = (j * Math.PI) / 3 + (odd ? Math.PI / 6 : 0);
+      coins.push({ x: Math.cos(a) * r, y, z: Math.sin(a) * r, yaw: a, layer: i });
     }
   }
   return { coins, H };
