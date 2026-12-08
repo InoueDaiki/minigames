@@ -1,5 +1,5 @@
 <script>
-  import { registerSW } from 'virtual:pwa-register';
+  import { pwa } from './pwa.svelte.js';
   import { games, genres } from './games/index.js';
 
   const sections = genres
@@ -8,14 +8,11 @@
   let filter = $state(sessionStorage.getItem('home-genre') ?? 'all');
   $effect(() => sessionStorage.setItem('home-genre', filter));
   const shown = $derived(filter === 'all' ? sections : sections.filter((sec) => sec.id === filter));
-
-  let offlineReady = $state(false);
-  registerSW({ onOfflineReady: () => (offlineReady = true) });
 </script>
 
 <main class="wrap">
   <div class="topbar">
-    {#if offlineReady}<span class="pill pill--ok">オフラインで遊べます</span>{/if}
+    {#if pwa.offlineReady}<span class="pill pill--ok">オフラインで遊べます</span>{/if}
   </div>
   <header class="head">
     <h1>Mini Games</h1>
