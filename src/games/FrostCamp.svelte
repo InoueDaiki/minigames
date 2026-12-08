@@ -116,7 +116,7 @@
     </div>
 
     <div class="bottom">
-      <span class="pill bag" class:full={ui.bag >= ui.cap}>🎒<b>{ui.bag}</b>/{ui.cap}</span>
+      <span class="pill bag">🎒<b>{ui.bag}</b></span>
       {#if ui.bag > 0}
         <button class="btn dropbtn" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.dropAll(); }}>降ろす</button>
       {/if}
@@ -261,7 +261,6 @@
     position: absolute; left: calc(var(--safe-l) + 8px); bottom: calc(var(--safe-b) + 10px);
     display: flex; gap: 6px; pointer-events: none; flex-wrap: wrap;
   }
-  .bag.full { background: rgba(200, 80, 30, .9); }
   .dropbtn { pointer-events: auto; min-height: 34px; padding: 0 14px; font-size: 13px; background: #fff; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
   .small { font-size: 12px; }
 

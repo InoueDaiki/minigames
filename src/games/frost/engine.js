@@ -22,7 +22,6 @@ const FURN = [null,
   { r: 24, max: 860, cost: { wood: 400, coal: 260, meat: 100 } },
 ];
 const UPS = {
-  bag: { name: 'リュック', icon: '🎒', cost: (n) => ({ wood: 12 * n, meat: 4 * n }) },
   coat: { name: '毛皮のコート', icon: '🧥', cost: (n) => ({ wood: 10 * n, meat: 8 * n }) },
   axe: { name: '鋼の斧', icon: '🪓', cost: (n) => ({ wood: 10 * n, coal: 8 * n }) },
   boots: { name: 'スノーブーツ', icon: '🥾', cost: (n) => ({ coal: 6 * n, meat: 6 * n }) },
@@ -58,7 +57,6 @@ const PADS = [
   P('hunter', 'hunter', -10, -8, [{ wood: 35, coal: 10 }, { wood: 90, coal: 30, meat: 10, flv: 3 }], (s) => s.q >= 10),
   P('tower1', 'tower', 8, 9.5, [{ wood: 40, coal: 20 }], (s) => s.q >= 12),
   P('workshop', 'workshop', 10, 1.5, [{ wood: 40, meat: 10 }], (s) => s.q >= 13),
-  P('up_bag', 'up', 13.6, 5, null, (s) => s.built.workshop > 0, { up: 'bag' }),
   P('up_coat', 'up', 13.6, 2.2, null, (s) => s.built.workshop > 0, { up: 'coat' }),
   P('up_axe', 'up', 13.6, -0.6, null, (s) => s.built.workshop > 0, { up: 'axe' }),
   P('up_boots', 'up', 13.6, -3.4, null, (s) => s.built.workshop > 0, { up: 'boots' }),
@@ -337,7 +335,10 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     get n() { return this.items.length; }
     space() { return this.cap - this.items.length; }
     count(t) { let c = 0; for (const it of this.items) if (it.type === t) c++; return c; }
-    slot(i, v) { return v.set(i % 2 ? 0.15 : -0.15, this.y0 + Math.floor(i / 2) * 0.24, this.bz); }
+    slot(i, v) {
+      const n = this.items.length, c = n <= 16 ? 2 : n <= 40 ? 3 : 4; // 多いほど列を増やして高さを抑える
+      return v.set(((i % c) - (c - 1) / 2) * 0.3, this.y0 + Math.floor(i / c) * 0.24, this.bz - (c > 3 ? 0.1 : 0));
+    }
     add(type, from) {
       const it = { type, mesh: makeItem(type), flying: true, tp: new V3() };
       this.items.push(it);
@@ -360,7 +361,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       }
       return null;
     }
-    layout() { this.items.forEach((it, i) => this.slot(i, it.tp)); }
+    layout() { this.items.forEach((it, i) => { this.slot(i, it.tp); it.mesh.visible = i < 80; }); }
     update(dt) { const k = Math.min(1, dt * 14); for (const it of this.items) if (!it.flying) it.mesh.position.lerp(it.tp, k); }
     clear() { for (const it of this.items) it.mesh.parent?.remove(it.mesh); this.items = []; }
   }
@@ -695,7 +696,6 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       burst(0, 0, 0xffb060, 24, 2);
     } else if (p.kind === 'up') {
       say(`${UPS[p.up].icon} ${UPS[p.up].name} が Lv${lv} になった！`);
-      player.carrier.cap = 8 + 4 * up('bag');
       burst(p.x, p.z, 0xffe27a, 16);
     } else {
       if (lv === 1) placeBuilding(p, true);
@@ -805,7 +805,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   // =====================================================================
   const pl = makePerson(0x2f6fd6, 0xc23b3b, true);
   scene.add(pl.g);
-  const player = { x: 0, z: 4, face: Math.PI, moving: false, warmth: 100, hp: 5, swingCd: 0, depCd: 0, p: pl, carrier: new Carrier(pl.g, 8 + 4 * up('bag')), hurt: 0 };
+  const player = { x: 0, z: 4, face: Math.PI, moving: false, warmth: 100, hp: 5, swingCd: 0, depCd: 0, p: pl, carrier: new Carrier(pl.g, Infinity), hurt: 0 }; // プレイヤーは無制限に背負える
   const HP_MAX = 5;
   const keys = new Set();
   const joy = { x: 0, z: 0 };
