@@ -11,7 +11,8 @@ npm run build    # dist/ に出力
 ## ゲームの追加
 1. `src/games/Foo.svelte` を作る（`let { game } = $props()` で色などを受け取れる）
 2. `src/games/index.js` に1件追加:
-   `{ id: 'foo', title: 'Foo', desc: '説明', emoji: '🎲', color: '#7cc4ff', load: () => import('./Foo.svelte') }`
+   `{ id: 'foo', genre: 'puzzle', title: 'Foo', desc: '説明', emoji: '🎲', color: '#7cc4ff', load: () => import('./Foo.svelte') }`
+   `genre` は同ファイル先頭の `genres` の id（トップページのジャンル分けに使う）
 3. push（Service Worker はビルド時に自動生成・自動更新）
 
 ## デザインシステム

@@ -93,7 +93,7 @@
   .lv .pill { border: 0; cursor: pointer; color: inherit; min-height: 36px; padding: 0 var(--s-4); }
   .lv .pill.on { background: var(--accent); color: var(--on-accent); }
   .stage {
-    position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr);
+    position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--s-2); padding: var(--s-3);
     background: var(--surface); border-radius: var(--r-md); box-shadow: var(--lift), 0 0 0 3px var(--line);
   }

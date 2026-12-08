@@ -155,14 +155,14 @@
   .score .pill { min-height: 44px; padding: 0 var(--s-4); }
   .score b { font-size: var(--fs-lg); font-weight: 900; }
   .stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
-  .board { position: relative; width: min(100cqw, calc(100cqh * 7 / 6)); aspect-ratio: 7 / 6; }
+  .board { position: relative; width: min(100cqw, calc(100cqh * 7 / 6)); aspect-ratio: 7 / 6; min-width: 0; min-height: 0; }
   .grid {
-    width: 100%; height: 100%; display: grid; grid-template-columns: repeat(7, 1fr);
+    width: 100%; height: 100%; display: grid; grid-template: minmax(0, 1fr) / repeat(7, minmax(0, 1fr));
     gap: 2px; padding: var(--s-2); box-sizing: border-box;
     background: var(--surface); border-radius: var(--r-md); box-shadow: var(--lift), 0 0 0 3px var(--line);
   }
   .col {
-    display: grid; grid-template-rows: repeat(6, 1fr); gap: 4px; padding: 2px;
+    display: grid; grid-template-rows: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 2px;
     border: 0; border-radius: var(--r-sm, 12px); background: transparent; cursor: pointer;
   }
   .col:hover { background: var(--surface-2); }
