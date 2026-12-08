@@ -117,6 +117,9 @@
 
     <div class="bottom">
       <span class="pill bag" class:full={ui.bag >= ui.cap}>🎒<b>{ui.bag}</b>/{ui.cap}</span>
+      {#if ui.bag > 0}
+        <button class="btn dropbtn" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.dropAll(); }}>降ろす</button>
+      {/if}
       {#if ui.stock.wood + ui.stock.coal + ui.stock.meat > 0 || ui.workers}
         <span class="pill small">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}</span>
       {/if}
@@ -150,6 +153,7 @@
         <li>🪓 木や岩のそばに行くと自動で集める</li>
         <li>🔥 かまどに燃料を運んで、暖かい範囲を守ろう</li>
         <li>🏗️ 光るマスに資材を運ぶと建物が建つ</li>
+        <li>🎒 「降ろす」（キーは Q）で背中の荷物を置ける</li>
       </ul>
     </div>
   {/if}
@@ -258,6 +262,7 @@
     display: flex; gap: 6px; pointer-events: none; flex-wrap: wrap;
   }
   .bag.full { background: rgba(200, 80, 30, .9); }
+  .dropbtn { pointer-events: auto; min-height: 34px; padding: 0 14px; font-size: 13px; background: #fff; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
   .small { font-size: 12px; }
 
   .joy {

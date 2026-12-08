@@ -790,11 +790,14 @@ export function createGame({ canvas, root, labelsEl, ui }) {
 
   // 地面に落ちたアイテム
   const drops = [];
-  function dropItem(type, x, z) {
+  // mine=true はプレイヤーが降ろした物: 一度離れるまで拾わない・長く残る
+  function dropItem(type, x, z, from, mine = false) {
     const m = makeItem(type);
-    const tx = x + (R() - 0.5) * 1.4, tz = z + (R() - 0.5) * 1.4;
-    fly(m, new V3(x, 0.6, z), new V3(tx, 0.18, tz), 0.4, null, 1.2);
-    drops.push({ type, m, x: tx, z: tz, t: 0 });
+    const a = R() * TAU, r = mine ? 0.7 + R() * 0.8 : R() * 0.7;
+    const tx = x + Math.cos(a) * r, tz = z + Math.sin(a) * r;
+    fly(m, from || new V3(x, 0.6, z), new V3(tx, 0.18, tz), 0.4, null, 1.2);
+    m.rotation.y = R() * TAU;
+    drops.push({ type, m, x: tx, z: tz, t: 0, mine, away: !mine });
   }
 
   // =====================================================================
@@ -1186,8 +1189,16 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   let wasNight = null;
   let saveT = 5, uiT = 0, jobT = 0;
 
+  function dropAll() {
+    if (!player.carrier.n || player.dump) return;
+    const nearPile = S.built.pile && Math.hypot(player.x - PILE.coal.x, player.z - PILE.coal.z) < 4.2;
+    player.dump = nearPile ? 'pile' : 'ground';
+    player.noPick = true;
+    say(nearPile ? '📦 資材置き場に降ろした' : '🎒 足元に降ろした（離れてから近づくとまた拾える）', 2.2);
+  }
+
   function collapse(why) {
-    player.carrier.clear();
+    player.carrier.clear(); player.dump = null;
     player.x = 0; player.z = 3.2; player.warmth = 70; player.hp = HP_MAX;
     ui.faint++;
     say(why, 3.5);
@@ -1273,19 +1284,30 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     if (player.depCd <= 0) {
       let did = false;
       const pad = padAt(player.x, player.z);
-      if (pad) did = payPad(pad, player.carrier);
+      const pileNear = pileAt(player.x, player.z);
+      if (!pileNear) player.noPick = false;
+      if (player.dump) {
+        // 「降ろす」: 資材置き場の近くなら置き場へ、それ以外は足元へ
+        const it = player.carrier.take(() => true);
+        if (!it) player.dump = null;
+        else if (player.dump === 'pile') toPile(it);
+        else { scene.remove(it.mesh); dropItem(it.type, player.x, player.z, it.wp, true); }
+        did = !!it;
+      } else if (pad) did = payPad(pad, player.carrier);
       else if (Math.hypot(player.x, player.z) < 3.2) did = feedFurnace(player.carrier, true);
-      else { const t = pileAt(player.x, player.z); if (t) did = takeFromPile(t, player.carrier); }
+      else if (pileNear && !player.noPick) did = takeFromPile(pileNear, player.carrier);
       player.depCd = did ? 0.06 : 0.1;
     }
     // 落ちている肉を拾う
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
       d.t += dt;
-      if (d.t > 0.45 && Math.hypot(d.x - player.x, d.z - player.z) < 1.8 && player.carrier.space() > 0) {
+      const dd = Math.hypot(d.x - player.x, d.z - player.z);
+      if (!d.away && dd > 3) d.away = true;
+      if (d.away && !player.dump && d.t > 0.45 && dd < (d.mine ? 2.4 : 1.8) && player.carrier.space() > 0) {
         scene.remove(d.m); drops.splice(i, 1);
         player.carrier.add(d.type, d.m.position.clone());
-      } else if (d.t > 90) { scene.remove(d.m); drops.splice(i, 1); }
+      } else if (d.t > (d.mine ? 600 : 90)) { scene.remove(d.m); drops.splice(i, 1); }
     }
     pl.g.position.set(player.x, 0, player.z);
     pl.g.rotation.y = player.face;
@@ -1497,7 +1519,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   };
   resize();
   addEventListener('resize', resize);
-  const kd = (e) => { const k = e.key.toLowerCase(); if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { keys.add(k); e.preventDefault(); } };
+  const kd = (e) => { const k = e.key.toLowerCase(); if (running && (k === 'q' || k === ' ') && !e.repeat) { dropAll(); e.preventDefault(); return; } if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { keys.add(k); e.preventDefault(); } };
   const ku = (e) => keys.delete(e.key.toLowerCase());
   addEventListener('keydown', kd); addEventListener('keyup', ku);
   const vis = () => { if (document.hidden) save(); };
@@ -1520,6 +1542,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       if (!S.everLit && S.q === 0) say('ドラッグで移動。木のそばに行くと自動で切るよ', 4.5);
     },
     setJoy(x, z) { joy.x = x; joy.z = z; },
+    dropAll,
     debug: { S, player, people, wolves, pads, nodes, setTime: (v) => (S.time = v), blizzard: () => { blizz = 50; } },
     destroy(wipe) {
       if (wipe) { try { localStorage.removeItem(SAVE_KEY); } catch {} } else save();
