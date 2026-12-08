@@ -133,7 +133,7 @@
     {:else if phase === 'input'}
       <div class="answer">
         <p class="dim">合計は？</p>
-        <div class="field">{input || ' '}</div>
+        <div class="field">{input}</div>
       </div>
       <div class="pad">
         {#each ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'del', '0', 'ok'] as k}
@@ -203,7 +203,8 @@
 
   .field {
     min-width: 6em; padding: var(--s-2) var(--s-4); border-radius: var(--r-md);
-    background: var(--bg-deep); font-size: var(--fs-xl); font-weight: 900;
+    background: var(--bg-deep); font-size: var(--fs-xl); font-weight: 900; line-height: 1.2;
+    min-height: calc(1.2em + 2 * var(--s-2)); box-sizing: border-box;
     font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--accent);
   }
   .pad { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-2); min-height: 0; }
