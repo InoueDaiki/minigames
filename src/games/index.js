@@ -32,6 +32,7 @@ export const games = [
   { id: 'high-low', genre: 'luck', title: 'Higher or Lower', desc: '次のカードは高い？低い？連続正解を伸ばせ', emoji: '♠️', color: '#ffd36e', load: () => import('./HighLow.svelte') },
   { id: 'janken', genre: 'luck', title: 'じゃんけん連勝', desc: '✊✌️✋ をタップ。勝てば連勝、あいこは継続、負けで終了', emoji: '✊', color: '#ff9ec7', load: () => import('./Janken.svelte') },
   { id: 'math-sprint', genre: 'brain', title: 'Number Sense', desc: '60秒で暗算を連続出題。4択でどんどん解こう', emoji: '🧮', color: '#7cf0c9', load: () => import('./MathSprint.svelte') },
+  { id: 'flash-anzan', genre: 'brain', title: 'フラッシュ暗算', desc: '次々に光る数字を足して合計を答える。全18レベル', emoji: '✨', color: '#ffe27a', load: () => import('./FlashAnzan.svelte') },
   { id: 'hanoi', genre: 'puzzle', title: 'Tower of Hanoi', desc: '円盤を柱から柱へ。最少手数でクリアしよう', emoji: '🗼', color: '#b8a2ff', load: () => import('./Hanoi.svelte') },
   { id: 'idle', genre: 'luck', title: 'Idle Cookie', desc: '放置クッキー。タップで焼いて、買い足して毎秒アップ', emoji: '🍪', color: '#f4a261', load: () => import('./Idle.svelte') },
   { id: 'mastermind', genre: 'brain', title: 'Mastermind', desc: '6色4つの並びを10回以内に推理', emoji: '🧠', color: '#a0b4ff', load: () => import('./Mastermind.svelte') },
