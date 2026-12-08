@@ -13,6 +13,7 @@
   });
   let started = $state(false);
   let hasSave = $state(false);
+  let resetArm = $state(false);
   let joyUI = $state(null); // { ox, oy, kx, ky }
 
   const make = () => { engine = createGame({ canvas, root, labelsEl, ui }); window.__frost = engine; };
@@ -139,7 +140,7 @@
       <div class="menu">
         {#if hasSave}
           <button class="btn go" onclick={() => start(false)}>つづきから</button>
-          <button class="btn sub" onclick={() => { if (confirm('最初からやり直しますか？（セーブは消えます）')) start(true); }}>はじめから</button>
+          <button class="btn sub" class:danger={resetArm} onclick={() => { if (resetArm) start(true); else { resetArm = true; setTimeout(() => (resetArm = false), 3000); } }}>{resetArm ? 'もう一度押すとセーブを消して最初から' : 'はじめから'}</button>
         {:else}
           <button class="btn go" onclick={() => start(false)}>はじめる</button>
         {/if}
@@ -282,5 +283,6 @@
   .menu { display: flex; flex-direction: column; gap: 10px; width: min(260px, 80vw); }
   .go { background: linear-gradient(180deg, #ffb347, #ff7a2a); color: #fff; font-size: 20px; min-height: 56px; box-shadow: 0 5px 0 #a8461a; }
   .sub { background: rgba(255, 255, 255, .15); color: #fff; }
+  .sub.danger { background: #d8455f; font-size: 13px; }
   .how { list-style: none; margin: 0; padding: 0; font-size: 13px; color: #dfe8ff; display: grid; gap: 4px; text-align: left; }
 </style>
