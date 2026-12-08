@@ -1,0 +1,286 @@
+<script>
+  import { onMount } from 'svelte';
+  import { createGame, SAVE_KEY, ICON } from './frost/engine.js';
+
+  let { game } = $props();
+
+  let root, canvas, labelsEl;
+  let engine;
+  const ui = $state({
+    toast: '', day: 1, best: 1, night: false, fuel: 0, lit: false, flv: 1, warmth: 100, hp: 5, hpMax: 5,
+    bag: 0, cap: 8, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
+    stock: { wood: 0, coal: 0, meat: 0 }, workers: 0, hit: 0, faint: 0, questDone: 0,
+  });
+  let started = $state(false);
+  let hasSave = $state(false);
+  let joyUI = $state(null); // { ox, oy, kx, ky }
+
+  const make = () => { engine = createGame({ canvas, root, labelsEl, ui }); window.__frost = engine; };
+
+  onMount(() => {
+    try { hasSave = !!localStorage.getItem(SAVE_KEY); } catch {}
+    make();
+    return () => engine?.destroy();
+  });
+
+  function start(reset) {
+    if (reset) { engine.destroy(true); make(); }
+    engine.start();
+    started = true;
+  }
+
+  // ---- 仮想スティック（画面のどこでもドラッグ） ----
+  let jid = null;
+  const R = 56;
+  function pdown(e) {
+    if (!started || jid !== null) return;
+    jid = e.pointerId;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    joyUI = { ox: e.clientX, oy: e.clientY, kx: 0, ky: 0 };
+  }
+  function pmove(e) {
+    if (e.pointerId !== jid || !joyUI) return;
+    let dx = e.clientX - joyUI.ox, dy = e.clientY - joyUI.oy;
+    const d = Math.hypot(dx, dy);
+    if (d > R) {
+      // 指についていく（離れすぎたら基点を引っぱる）
+      joyUI.ox += (dx / d) * (d - R); joyUI.oy += (dy / d) * (d - R);
+      dx = (dx / d) * R; dy = (dy / d) * R;
+    }
+    joyUI.kx = dx; joyUI.ky = dy;
+    const m = Math.hypot(dx, dy) / R;
+    const k = m < 0.12 ? 0 : 1; // 少しでも倒せば全速（広告ゲームらしい軽さ）
+    engine.setJoy(k * dx / (Math.hypot(dx, dy) || 1), k * dy / (Math.hypot(dx, dy) || 1));
+  }
+  function pup(e) {
+    if (e.pointerId !== jid) return;
+    jid = null; joyUI = null; engine.setJoy(0, 0);
+  }
+
+  // 被弾・気絶の画面フラッシュ
+  let hitFx = $state(false), faintFx = $state(false), doneFx = $state(false);
+  let lastHit = 0, lastFaint = 0, lastDone = 0;
+  $effect(() => {
+    if (ui.hit !== lastHit) { lastHit = ui.hit; hitFx = false; requestAnimationFrame(() => (hitFx = true)); }
+  });
+  $effect(() => {
+    if (ui.faint !== lastFaint) { lastFaint = ui.faint; faintFx = false; requestAnimationFrame(() => (faintFx = true)); }
+  });
+  $effect(() => {
+    if (ui.questDone !== lastDone) { lastDone = ui.questDone; doneFx = false; requestAnimationFrame(() => (doneFx = true)); }
+  });
+
+  const hearts = $derived(Array.from({ length: ui.hpMax }, (_, i) => i < ui.hp));
+</script>
+
+<div class="game" bind:this={root} style="--accent:{game.color}"
+  onpointerdown={pdown} onpointermove={pmove} onpointerup={pup} onpointercancel={pup}
+  oncontextmenu={(e) => e.preventDefault()}>
+  <canvas bind:this={canvas}></canvas>
+  <div class="labels" bind:this={labelsEl}></div>
+
+  <div class="frost" style="opacity:{ui.cold}"></div>
+  {#if ui.blizz === 'on'}<div class="blizz"></div>{/if}
+  <div class="hitfx" class:go={hitFx} onanimationend={() => (hitFx = false)}></div>
+  <div class="faintfx" class:go={faintFx} onanimationend={() => (faintFx = false)}></div>
+
+  {#if started}
+    <div class="hud">
+      <div class="row">
+        <a class="btn btn--icon back" href="#/" aria-label="一覧へ戻る" onpointerdown={(e) => e.stopPropagation()}>←</a>
+        <span class="pill">{ui.night ? '🌙' : '☀️'}<b>{ui.day}</b>日目</span>
+        <span class="pill">👥<b>{ui.pop}</b>/{ui.beds}</span>
+        <span class="pill" class:warmtemp={ui.temp > 0}>🌡️<b>{ui.temp}</b>℃</span>
+      </div>
+      <div class="bars">
+        <div class="bar fuel" class:out={!ui.lit}>
+          <span class="ic">🔥</span>
+          <span class="lv">Lv{ui.flv}</span>
+          <div class="track"><div class="fill" style="width:{ui.fuel}%"></div></div>
+          {#if !ui.lit}<span class="warn">消えた!</span>{/if}
+        </div>
+        <div class="bar body" class:low={ui.warmth < 30}>
+          <span class="ic">🧍</span>
+          <div class="track"><div class="fill" style="width:{ui.warmth}%"></div></div>
+          <span class="hearts">{#each hearts as h}<i class:off={!h}>♥</i>{/each}</span>
+        </div>
+      </div>
+      <div class="quest" class:pop={doneFx} onanimationend={() => (doneFx = false)}>
+        <span class="qn">{ui.qn <= ui.qmax && ui.quest.indexOf('日目を') < 0 ? `${ui.qn}/${ui.qmax}` : '∞'}</span>
+        <span class="qt">{ui.quest}</span>
+        {#if ui.qprog}<b class="qp">{ui.qprog}</b>{/if}
+      </div>
+      {#if ui.blizz}<div class="alert" class:on={ui.blizz === 'on'}>{ui.blizz === 'on' ? '🌨️ 寒波 — 燃料と体温に注意' : '⚠️ 寒波接近'}</div>{/if}
+      {#if ui.toast}<div class="toast">{ui.toast}</div>{/if}
+    </div>
+
+    <div class="bottom">
+      <span class="pill bag" class:full={ui.bag >= ui.cap}>🎒<b>{ui.bag}</b>/{ui.cap}</span>
+      {#if ui.stock.wood + ui.stock.coal + ui.stock.meat > 0 || ui.workers}
+        <span class="pill small">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}</span>
+      {/if}
+    </div>
+  {/if}
+
+  {#if joyUI}
+    <div class="joy" style="left:{joyUI.ox}px;top:{joyUI.oy}px">
+      <div class="knob" style="transform:translate({joyUI.kx}px,{joyUI.ky}px)"></div>
+    </div>
+  {/if}
+
+  {#if !started}
+    <div class="title">
+      <a class="btn btn--icon back tl" href="#/" aria-label="一覧へ戻る">←</a>
+      <div class="logo">
+        <div class="flame">🔥</div>
+        <h1>極寒キャンプ</h1>
+        <p>吹雪の荒野で、かまどの火を守りぬけ</p>
+      </div>
+      <div class="menu">
+        {#if hasSave}
+          <button class="btn go" onclick={() => start(false)}>つづきから</button>
+          <button class="btn sub" onclick={() => { if (confirm('最初からやり直しますか？（セーブは消えます）')) start(true); }}>はじめから</button>
+        {:else}
+          <button class="btn go" onclick={() => start(false)}>はじめる</button>
+        {/if}
+      </div>
+      <ul class="how">
+        <li>🕹️ ドラッグ（キーボードは WASD）で移動</li>
+        <li>🪓 木や岩のそばに行くと自動で集める</li>
+        <li>🔥 かまどに燃料を運んで、暖かい範囲を守ろう</li>
+        <li>🏗️ 光るマスに資材を運ぶと建物が建つ</li>
+      </ul>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .game {
+    position: fixed; inset: 0; z-index: 10; background: #d3e1ee; overflow: hidden;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+
+  /* ---- 3D上のラベル ---- */
+  .labels :global(.lbl) {
+    position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap; will-change: transform;
+    font: 800 12px/1.2 var(--font); color: #fff; text-align: center;
+  }
+  .labels :global(.lbl.pad) {
+    background: rgba(15, 13, 43, .78); border-radius: 10px; padding: 4px 8px 5px;
+    box-shadow: 0 3px 0 rgba(15, 13, 43, .35); transition: background .15s;
+  }
+  .labels :global(.lbl.pad.on) { background: rgba(30, 120, 70, .9); }
+  .labels :global(.lbl.pad b) { display: block; font-size: 11px; color: #ffe9a8; }
+  .labels :global(.lbl.pad .cost) { display: flex; gap: 6px; justify-content: center; font-size: 13px; margin-top: 1px; }
+  .labels :global(.lbl.pad .cost .ok) { color: #7cf0a0; }
+  .labels :global(.lbl.pile) { background: rgba(255, 255, 255, .85); color: #2a2440; border-radius: 8px; padding: 2px 7px; font-size: 13px; }
+  .labels :global(.lbl.bubble) {
+    background: #fff; color: #2a2440; border-radius: 12px; padding: 4px 9px; font-size: 12px;
+    animation: bob 1s ease-in-out infinite alternate;
+  }
+  @keyframes bob { to { margin-top: -6px; } }
+
+  /* ---- 画面効果 ---- */
+  .frost {
+    position: absolute; inset: 0; pointer-events: none; transition: opacity .4s;
+    background: radial-gradient(ellipse at center, rgba(200, 230, 255, 0) 45%, rgba(200, 230, 255, .55) 75%, rgba(235, 248, 255, .95) 100%);
+  }
+  .blizz {
+    position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(100deg, rgba(255, 255, 255, .0) 0 18px, rgba(255, 255, 255, .12) 18px 20px);
+    animation: wind .35s linear infinite;
+  }
+  @keyframes wind { to { background-position: 60px 0; } }
+  .hitfx, .faintfx { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+  .hitfx { background: radial-gradient(ellipse at center, rgba(255, 0, 0, 0) 50%, rgba(255, 40, 60, .55)); }
+  .hitfx.go { animation: flash .35s ease-out; }
+  .faintfx { background: #fff; }
+  .faintfx.go { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
+
+  /* ---- HUD ---- */
+  .hud {
+    position: absolute; top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 8px); right: calc(var(--safe-r) + 8px);
+    display: flex; flex-direction: column; gap: 6px; pointer-events: none; align-items: flex-start;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .row > *, .back { pointer-events: auto; }
+  .back { width: 40px; min-height: 40px; }
+  .pill {
+    background: rgba(15, 13, 43, .72); color: #fff; min-height: 34px; padding: 0 11px; gap: 5px;
+    white-space: nowrap; font-size: 12px;
+  }
+  .pill b { color: #fff; font-size: 16px; }
+  .pill.warmtemp b { color: #ffb36b; }
+  .bars { display: flex; flex-direction: column; gap: 5px; width: min(340px, 100%); }
+  .bar {
+    display: flex; align-items: center; gap: 6px; background: rgba(15, 13, 43, .72); border-radius: 999px;
+    padding: 4px 10px 4px 8px; color: #fff; font: 800 12px/1 var(--font);
+  }
+  .bar .ic { font-size: 15px; }
+  .track { flex: 1; height: 10px; background: rgba(255, 255, 255, .18); border-radius: 99px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 99px; transition: width .2s; }
+  .fuel .fill { background: linear-gradient(90deg, #ff6a2a, #ffc24a); }
+  .fuel.out { background: rgba(120, 20, 40, .85); animation: blink 1s steps(2) infinite; }
+  .fuel .warn { color: #ffd0d0; }
+  .body .fill { background: linear-gradient(90deg, #6ec3ff, #ffb36b); }
+  .body.low .fill { background: #6ec3ff; }
+  .body.low { animation: blink .8s steps(2) infinite; }
+  @keyframes blink { 50% { filter: brightness(1.4); } }
+  .hearts { letter-spacing: -1px; color: #ff5d7a; font-size: 13px; }
+  .hearts i { font-style: normal; }
+  .hearts .off { color: rgba(255, 255, 255, .25); }
+  .lv { color: #ffd27a; }
+  .quest {
+    display: flex; align-items: center; gap: 8px; max-width: 100%;
+    background: rgba(255, 250, 235, .95); color: #2a2440; border-radius: 14px; padding: 7px 12px;
+    font: 800 13px/1.3 var(--font); box-shadow: 0 3px 0 rgba(15, 13, 43, .3);
+  }
+  .quest.pop { animation: qpop .5s ease-out; }
+  @keyframes qpop { 0% { transform: scale(1); background: #7cf0a0; } 40% { transform: scale(1.06); } 100% { transform: scale(1); } }
+  .qn { background: #ff8a3a; color: #fff; border-radius: 8px; padding: 2px 6px; font-size: 11px; }
+  .qp { color: #d0531a; white-space: nowrap; }
+  .alert {
+    align-self: center; background: rgba(255, 200, 60, .95); color: #3a2000; font: 900 13px/1 var(--font);
+    padding: 7px 14px; border-radius: 99px; animation: blink .6s steps(2) infinite;
+  }
+  .alert.on { background: rgba(120, 170, 255, .95); color: #08183a; }
+  .toast {
+    align-self: center; background: rgba(15, 13, 43, .85); color: #fff; padding: 8px 16px; border-radius: 14px;
+    font-size: 13px; font-weight: 800; text-align: center; max-width: 100%;
+  }
+  .bottom {
+    position: absolute; left: calc(var(--safe-l) + 8px); bottom: calc(var(--safe-b) + 10px);
+    display: flex; gap: 6px; pointer-events: none; flex-wrap: wrap;
+  }
+  .bag.full { background: rgba(200, 80, 30, .9); }
+  .small { font-size: 12px; }
+
+  .joy {
+    position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%;
+    background: rgba(255, 255, 255, .18); border: 3px solid rgba(255, 255, 255, .55); pointer-events: none;
+  }
+  .knob {
+    position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px 0 0 -25px; border-radius: 50%;
+    background: rgba(255, 255, 255, .85); box-shadow: 0 3px 0 rgba(15, 13, 43, .3);
+  }
+
+  /* ---- タイトル ---- */
+  .title {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+    background: linear-gradient(180deg, rgba(20, 30, 60, .55), rgba(20, 30, 60, .82)); color: #fff; padding: 20px;
+    text-align: center;
+  }
+  .tl { position: absolute; top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 8px); }
+  .logo h1 { margin: 0; font: 900 40px/1.1 var(--font); letter-spacing: .06em; text-shadow: 0 4px 0 #1a2550, 0 0 24px rgba(255, 140, 60, .6); }
+  .logo p { margin: 8px 0 0; color: #cfe0ff; font-weight: 700; }
+  .flame { font-size: 64px; animation: flick 1.2s ease-in-out infinite alternate; filter: drop-shadow(0 0 18px rgba(255, 140, 40, .9)); }
+  @keyframes flick { to { transform: scale(1.08) rotate(-3deg); } }
+  .menu { display: flex; flex-direction: column; gap: 10px; width: min(260px, 80vw); }
+  .go { background: linear-gradient(180deg, #ffb347, #ff7a2a); color: #fff; font-size: 20px; min-height: 56px; box-shadow: 0 5px 0 #a8461a; }
+  .sub { background: rgba(255, 255, 255, .15); color: #fff; }
+  .how { list-style: none; margin: 0; padding: 0; font-size: 13px; color: #dfe8ff; display: grid; gap: 4px; text-align: left; }
+</style>
