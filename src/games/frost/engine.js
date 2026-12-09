@@ -1,6 +1,7 @@
 // 極寒キャンプ: ゲーム本体（three.js）。UI は FrostCamp.svelte、ここは描画とロジック。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createAudio } from './audio.js';
 
 const V3 = THREE.Vector3;
 const TAU = Math.PI * 2;
@@ -72,6 +73,9 @@ const PADS = [
 const PILE = { wood: { x: 3.6, z: 3.2 }, coal: { x: 5.2, z: 3.2 }, meat: { x: 6.8, z: 3.2 } };
 
 export function createGame({ canvas, root, labelsEl, ui }) {
+  const snd = createAudio();
+  // 位置つき効果音（プレイヤーから遠いほど小さく、16m 以上は鳴らさない）
+  const sAt = (name, x, z, v = 1) => { const d = Math.hypot(x - player.x, z - player.z); if (d < 16) snd.play(name, v * (1 - d / 16)); };
   // =====================================================================
   // セーブデータ
   // =====================================================================
@@ -690,12 +694,12 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     delete S.paid[p.id];
     const pp = { x: p.x, z: p.z };
     if (p.kind === 'furnace') {
-      say(`🔥 かまどが Lv${flv()} に！暖かい範囲が広がった`);
+      say(`🔥 かまどが Lv${flv()} に！暖かい範囲が広がった`); snd.play('level');
       popIn(furnace, 1 + (flv() - 1) * 0.07);
       S.fuel = Math.min(maxFuel(), S.fuel + 40);
       burst(0, 0, 0xffb060, 24, 2);
     } else if (p.kind === 'up') {
-      say(`${UPS[p.up].icon} ${UPS[p.up].name} が Lv${lv} になった！`);
+      say(`${UPS[p.up].icon} ${UPS[p.up].name} が Lv${lv} になった！`); snd.play('level');
       burst(p.x, p.z, 0xffe27a, 16);
     } else {
       if (lv === 1) placeBuilding(p, true);
@@ -708,6 +712,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       }[p.kind];
       say(lv > 1 ? `${KIND[p.kind].icon} ${KIND[p.kind].name} Lv${lv}！働き手が増えた` : msg);
       burst(pp.x, pp.z, 0xffffff, 18);
+      snd.play('build');
     }
     rebuildColliders();
     save();
@@ -717,6 +722,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     if (!it) return false;
     p.pend[it.type]++;
     const pp = padPos(p);
+    sAt('put', pp.x, pp.z);
     fly(it.mesh, it.wp, new V3(pp.x, 0.3, pp.z), 0.28, () => {
       scene.remove(it.mesh);
       p.pend[it.type]--;
@@ -753,12 +759,14 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   }
   const pileTop = (t) => new V3(PILE[t].x, 0.4 + Math.min(4, Math.ceil(S.stock[t] / 6)) * 0.24, PILE[t].z);
   function toPile(it) {
+    sAt('put', PILE[it.type].x, PILE[it.type].z, 0.6);
     fly(it.mesh, it.wp, pileTop(it.type), 0.3, () => { scene.remove(it.mesh); S.stock[it.type]++; });
   }
   function takeFromPile(t, carrier) {
     if (S.stock[t] <= 0 || carrier.space() <= 0) return false;
     S.stock[t]--;
     carrier.add(t, pileTop(t));
+    sAt('pick', PILE[t].x, PILE[t].z, 0.6);
     return true;
   }
   const pileAt = (x, z) => S.built.pile ? TYPES.find((t) => Math.abs(x - PILE[t].x) < 0.75 && Math.abs(z - PILE[t].z) < 1.05) : null;
@@ -773,6 +781,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       scene.remove(it.mesh);
       furnPend -= FUEL[it.type];
       const was = lit();
+      sAt('feed', 0, 0, isPlayer ? 1 : 0.6);
       S.fuel = Math.min(maxFuel(), S.fuel + FUEL[it.type]);
       if (isPlayer && it.type === 'coal') S.coalFed++;
       if (!was) onLit();
@@ -780,6 +789,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     return true;
   }
   function onLit() {
+    snd.play('lit');
     burst(0, 0, 0xffb060, 20, 2.5);
     if (!S.everLit) {
       S.everLit = true;
@@ -876,7 +886,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
         o.state = 'follow'; setLying(p, false); o.label.kill(); o.label = null;
         scene.remove(o.mound); o.mound = null;
         burst(o.x, o.z, 0xffffff, 10);
-        say('🙌 生存者を見つけた！かまどまで連れて帰ろう');
+        say('🙌 生存者を見つけた！かまどまで連れて帰ろう'); snd.play('found');
       } else if (d < 2.3 && !o.warned) { o.warned = true; say('🛏️ 寝床が足りない…テントを建てよう'); }
       else if (d > 4) o.warned = false;
     } else if (o.state === 'follow') {
@@ -884,7 +894,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       if (d > 1.7) moveTo(o, player.x, player.z, 6.2 * (1 + 0.08 * up('boots')), dt, 1.6); else o.moving = false;
       if (Math.hypot(o.x, o.z) < Math.max(9, heatR()) && (lit() || Math.hypot(o.x, o.z) < 7)) {
         o.state = 'idle'; S.pop++; S.rescued++;
-        say(`🎉 仲間が増えた！（${S.pop}人）`);
+        say(`🎉 仲間が増えた！（${S.pop}人）`); snd.play('rescue');
         burst(o.x, o.z, 0xffe27a, 14);
         save();
       }
@@ -1013,6 +1023,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   // =====================================================================
   function hitNode(n, carrier) {
     n.amt--; n.shake = 0.25;
+    sAt(n.type === 'wood' ? 'chop' : 'mine', n.x, n.z, carrier === player.carrier ? 1 : 0.5);
     carrier.add(n.type, new V3(n.x, n.type === 'wood' ? 1.3 : 0.9, n.z));
     if (n.amt <= 0) deplete(n);
   }
@@ -1046,6 +1057,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     const o = { w, x: Math.cos(a) * (WORLD_R - 1), z: Math.sin(a) * (WORLD_R - 1), face: a + Math.PI, hp: 4 + S.day * 0.4, atk: 0, flash: 0, ang: a, moving: false };
     scene.add(w.g);
     wolves.push(o);
+    if (R() < 0.35) snd.play('howl', 0.45);
   }
   function inHeat(x, z) {
     if (!lit()) return false;
@@ -1056,6 +1068,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   }
   function hurtWolf(o, dmg, fx, fz) {
     o.hp -= dmg; o.flash = 0.15;
+    sAt('hit', o.x, o.z);
     const dx = o.x - fx, dz = o.z - fz, d = Math.hypot(dx, dz) || 1;
     o.x += (dx / d) * 0.9; o.z += (dz / d) * 0.9;
     if (o.hp <= 0) {
@@ -1063,6 +1076,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       wolves.splice(wolves.indexOf(o), 1);
       dropItem('meat', o.x, o.z); dropItem('meat', o.x, o.z);
       S.kills++;
+      sAt('yelp', o.x, o.z);
       burst(o.x, o.z, 0xdfe6f0, 10);
     }
   }
@@ -1090,7 +1104,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
             moving = false; faceTo(o, tgt.x, tgt.z, dt);
             if (o.atk <= 0) {
               o.atk = 1.1;
-              if (tgt === player) { player.hp -= 1; player.hurt = 0.3; ui.hit++; }
+              if (tgt === player) { player.hp -= 1; player.hurt = 0.3; ui.hit++; snd.play('hurt'); }
               else stunPerson(tgt);
             }
           }
@@ -1127,6 +1141,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       p.cd = 1.1;
       const m = new THREE.Mesh(arrowGeo, arrowMat);
       const from = new V3(p.x, 3.8, p.z);
+      sAt('arrow', p.x, p.z, 0.7);
       m.lookAt(tgt.x - p.x, 0, tgt.z - p.z);
       fly(m, from, () => new V3(tgt.x, 0.7, tgt.z), 0.3, () => { scene.remove(m); if (wolves.includes(tgt)) hurtWolf(tgt, 2, p.x, p.z); }, 0.8);
     }
@@ -1187,13 +1202,14 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   function say(msg, s = 2.8) { ui.toast = msg; toastT = s; }
   let blizz = 0, blizzWarn = false; // blizz: 残り秒
   let wasNight = null;
-  let saveT = 5, uiT = 0, jobT = 0;
+  let saveT = 5, uiT = 0, jobT = 0, stepT = 0;
 
   function dropAll() {
     if (!player.carrier.n || player.dump) return;
     const nearPile = S.built.pile && Math.hypot(player.x - PILE.coal.x, player.z - PILE.coal.z) < 4.2;
     player.dump = nearPile ? 'pile' : 'ground';
     player.noPick = true;
+    snd.play('drop');
     say(nearPile ? '📦 資材置き場に降ろした' : '🎒 足元に降ろした（離れてから近づくとまた拾える）', 2.2);
   }
 
@@ -1201,6 +1217,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     player.carrier.clear(); player.dump = null;
     player.x = 0; player.z = 3.2; player.warmth = 70; player.hp = HP_MAX;
     ui.faint++;
+    snd.play('faint');
     say(why, 3.5);
   }
 
@@ -1209,25 +1226,25 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     S.time += dt;
     if (S.time >= DAY_LEN) {
       S.time -= DAY_LEN; S.day++; S.best = Math.max(S.best, S.day);
-      say(`☀️ 朝が来た — ${S.day}日目`); save();
+      say(`☀️ 朝が来た — ${S.day}日目`); snd.play('morning'); save();
     }
     const night = S.time > NIGHT_START && S.time < NIGHT_END;
-    if (wasNight !== null && night && !wasNight && wolvesOn()) say('🌙 夜が来た…オオカミに気をつけて', 3.5);
+    if (wasNight !== null && night && !wasNight && wolvesOn()) { say('🌙 夜が来た…オオカミに気をつけて', 3.5); snd.play('howl'); }
     wasNight = night;
     // 寒波
     if (S.q >= 15) {
       if (!S.nextBlizz) S.nextBlizz = S.day + 1;
-      if (!blizz && S.day >= S.nextBlizz && S.time > 14 && S.time < 30 && !blizzWarn) { blizzWarn = true; say('⚠️ 寒波が来る！かまどに燃料を貯めておこう', 4); }
-      if (!blizz && blizzWarn && S.time >= 30) { blizz = 50; blizzWarn = false; say('🌨️ 寒波！燃料の減りも寒さも2倍', 4); }
+      if (!blizz && S.day >= S.nextBlizz && S.time > 14 && S.time < 30 && !blizzWarn) { blizzWarn = true; say('⚠️ 寒波が来る！かまどに燃料を貯めておこう', 4); snd.play('warn'); }
+      if (!blizz && blizzWarn && S.time >= 30) { blizz = 50; blizzWarn = false; say('🌨️ 寒波！燃料の減りも寒さも2倍', 4); snd.play('gust'); }
     }
     if (blizz > 0) {
       blizz -= dt;
-      if (blizz <= 0) { blizz = 0; S.blizzDone++; S.nextBlizz = S.day + 2 + Math.floor(R() * 2); say('🌤️ 寒波を乗りこえた！'); save(); }
+      if (blizz <= 0) { blizz = 0; S.blizzDone++; S.nextBlizz = S.day + 2 + Math.floor(R() * 2); say('🌤️ 寒波を乗りこえた！'); snd.play('calm'); save(); }
     }
     // ---- かまど ----
     if (S.fuel > 0) {
       S.fuel -= dt * 0.7 * (1 + S.pop * 0.03) * (blizz ? 2 : 1) * (night ? 1.25 : 1);
-      if (S.fuel <= 0) { S.fuel = 0; say('⚠️ かまどの火が消えた！みんな凍えている', 4); }
+      if (S.fuel <= 0) { S.fuel = 0; say('⚠️ かまどの火が消えた！みんな凍えている', 4); snd.play('out'); }
     }
     const targetR = lit() ? heatR() : 0;
     heat.cur += (targetR - heat.cur) * Math.min(1, dt * 2.5);
@@ -1247,6 +1264,8 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       player.x += jx * spd * dt; player.z += jz * spd * dt;
       player.face = angLerp(player.face, Math.atan2(jx, jz), Math.min(1, dt * 14));
       pushOut(player, 0.35);
+      stepT -= dt;
+      if (stepT <= 0) { stepT = 0.3 / (1 + 0.08 * up('boots')); snd.play('step', 0.8 + R() * 0.4); }
     }
     const warm = inHeat(player.x, player.z);
     if (warm) {
@@ -1306,6 +1325,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
       if (!d.away && dd > 3) d.away = true;
       if (d.away && !player.dump && d.t > 0.45 && dd < (d.mine ? 2.4 : 1.8) && player.carrier.space() > 0) {
         scene.remove(d.m); drops.splice(i, 1);
+        snd.play('pick');
         player.carrier.add(d.type, d.m.position.clone());
       } else if (d.t > (d.mine ? 600 : 90)) { scene.remove(d.m); drops.splice(i, 1); }
     }
@@ -1350,6 +1370,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     while (S.q < QUESTS.length && QUESTS[S.q].done()) {
       S.q++;
       ui.questDone++;
+      snd.play('quest');
       if (S.q < QUESTS.length) say(`✅ 達成！ 次: ${QUESTS[S.q].t}`, 3.5);
       else say('🏆 すべての目標を達成！あとは何日生きのびられるか', 4.5);
       save();
@@ -1509,7 +1530,11 @@ export function createGame({ canvas, root, labelsEl, ui }) {
     scene.updateMatrixWorld();
     updLabels();
     uiT -= dt;
-    if (uiT <= 0) { uiT = 0.1; syncUI(night); }
+    if (uiT <= 0) {
+      uiT = 0.1; syncUI(night);
+      const fd = Math.hypot(player.x, player.z);
+      snd.set({ night, blizz: blizz > 0, playing: running, fire: lit() ? Math.max(0, 1 - fd / 14) * (0.5 + 0.5 * Math.min(1, S.fuel / 40)) : 0 });
+    }
     renderer.render(scene, camera);
   }
   const resize = () => {
@@ -1522,7 +1547,7 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   const kd = (e) => { const k = e.key.toLowerCase(); if (running && (k === 'q' || k === ' ') && !e.repeat) { dropAll(); e.preventDefault(); return; } if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { keys.add(k); e.preventDefault(); } };
   const ku = (e) => keys.delete(e.key.toLowerCase());
   addEventListener('keydown', kd); addEventListener('keyup', ku);
-  const vis = () => { if (document.hidden) save(); };
+  const vis = () => { if (document.hidden) save(); snd.suspend(document.hidden); };
   document.addEventListener('visibilitychange', vis);
 
   function setup() {
@@ -1538,15 +1563,18 @@ export function createGame({ canvas, root, labelsEl, ui }) {
 
   return {
     start() {
+      snd.unlock();
       running = true; last = performance.now();
       if (!S.everLit && S.q === 0) say('ドラッグで移動。木のそばに行くと自動で切るよ', 4.5);
     },
     setJoy(x, z) { joy.x = x; joy.z = z; },
     dropAll,
+    audio: snd,
     debug: { S, player, people, wolves, pads, nodes, setTime: (v) => (S.time = v), blizzard: () => { blizz = 50; } },
     destroy(wipe) {
       if (wipe) { try { localStorage.removeItem(SAVE_KEY); } catch {} } else save();
       cancelAnimationFrame(raf);
+      snd.destroy();
       removeEventListener('resize', resize); removeEventListener('keydown', kd); removeEventListener('keyup', ku);
       document.removeEventListener('visibilitychange', vis);
       for (const L of [...labels]) L.kill();
