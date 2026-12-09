@@ -23,3 +23,18 @@ registerSW({
     window.addEventListener('hashchange', check); // ゲームからホームに戻ったとき
   },
 });
+
+// 強制更新: Service Worker とキャッシュを捨てて、ネットワークから取り直す。
+// セーブデータ（localStorage）は消さない。オフラインで消すと遊べなくなるので、オンライン時のみ。
+export async function forceUpdate() {
+  if (!navigator.onLine) return false;
+  try {
+    const regs = (await navigator.serviceWorker?.getRegistrations?.()) ?? [];
+    await Promise.all(regs.map((r) => r.unregister()));
+    const keys = (await globalThis.caches?.keys?.()) ?? [];
+    await Promise.all(keys.map((k) => caches.delete(k)));
+  } catch {}
+  // HTTP キャッシュの古い index.html を避けるためクエリを付けて読み直す
+  location.replace(`${location.pathname}?v=${Date.now()}${location.hash}`);
+  return true;
+}
