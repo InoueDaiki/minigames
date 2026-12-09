@@ -9,9 +9,12 @@ export const genres = [
 ];
 
 // ゲームを追加するときはここに1件足すだけ（README 参照）。genre は上の genres の id
+// original: true の作品はトップ最上段に常時表示（この並び順）。それ以外は「定番ゲーム」として折りたたみ
 export const games = [
-  { id: 'frost-camp', genre: 'action', title: '極寒キャンプ', desc: '3Dサバイバル。木を切り、かまどの火を守り、仲間と雪原に村をつくる', emoji: '🔥', color: '#ff8a3a', load: () => import('./FrostCamp.svelte') },
-  { id: 'medal-pusher', genre: 'luck', title: 'Medal Pusher', desc: '3Dメダルプッシャー。バーの振れを読んで投入、ボールでジャックポット', emoji: '🪙', color: '#ffd23f', load: () => import('./MedalPusher.svelte') },
+  { id: 'frost-camp', original: true, genre: 'action', title: '極寒キャンプ', desc: '3Dサバイバル。木を切り、かまどの火を守り、仲間と雪原に村をつくる', emoji: '🔥', color: '#ff8a3a', load: () => import('./FrostCamp.svelte') },
+  { id: 'medal-pusher', original: true, genre: 'luck', title: 'Medal Pusher', desc: '3Dメダルプッシャー。バーの振れを読んで投入、ボールでジャックポット', emoji: '🪙', color: '#ffd23f', load: () => import('./MedalPusher.svelte') },
+  { id: 'janken-jackpot', original: true, genre: 'luck', title: 'ジャンケンマン JP', desc: '昭和のメダルゲーム復刻。勝てばルーレット、JPを狙え', emoji: '🎰', color: '#ff5a4a', load: () => import('./JankenJackpot.svelte') },
+  { id: 'driving', original: true, genre: 'action', title: '教習所ドライブ', desc: 'ローポリ3Dで教習所内を自由に走る。乗用車・バイク・トラック、運転席/後方/真上視点', emoji: '🚗', color: '#7cc4ff', load: () => import('./Driving.svelte') },
   { id: 'snake', genre: 'action', title: 'Snake', desc: '定番のヘビゲーム。スワイプで操作', emoji: '🐍', color: '#5ef0b0', load: () => import('./Snake.svelte') },
   { id: '2048', genre: 'puzzle', title: '2048', desc: 'スワイプでタイルを合体させて数字を大きくする', emoji: '🔢', color: '#ffd166', load: () => import('./Game2048.svelte') },
   { id: 'memory', genre: 'brain', title: 'Memory', desc: '絵文字の神経衰弱。少ない手数でクリア', emoji: '🃏', color: '#5ee6a8', load: () => import('./Memory.svelte') },
@@ -38,7 +41,5 @@ export const games = [
   { id: 'idle', genre: 'luck', title: 'Idle Cookie', desc: '放置クッキー。タップで焼いて、買い足して毎秒アップ', emoji: '🍪', color: '#f4a261', load: () => import('./Idle.svelte') },
   { id: 'mastermind', genre: 'brain', title: 'Mastermind', desc: '6色4つの並びを10回以内に推理', emoji: '🧠', color: '#a0b4ff', load: () => import('./Mastermind.svelte') },
   { id: 'bomb', genre: 'reflex', title: 'Whack Bomb', desc: '🐹を叩いて💣は避ける45秒もぐらたたき', emoji: '🐹', color: '#6ee7a0', load: () => import('./Bomb.svelte') },
-  { id: 'driving', genre: 'action', title: '教習所ドライブ', desc: 'ローポリ3Dで教習所内を自由に走る。乗用車・バイク・トラック、運転席/後方/真上視点', emoji: '🚗', color: '#7cc4ff', load: () => import('./Driving.svelte') },
   { id: 'sudoku', genre: 'puzzle', title: 'Sudoku', desc: '9x9の数独。3段階の難易度、メモ機能・途中保存つき', emoji: '✏️', color: '#7fd8ff', load: () => import('./Sudoku.svelte') },
-  { id: 'janken-jackpot', genre: 'luck', title: 'ジャンケンマン JP', desc: '昭和のメダルゲーム復刻。勝てばルーレット、JPを狙え', emoji: '🎰', color: '#ff5a4a', load: () => import('./JankenJackpot.svelte') },
 ];

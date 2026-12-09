@@ -13,6 +13,7 @@ npm run build    # dist/ に出力
 2. `src/games/index.js` に1件追加:
    `{ id: 'foo', genre: 'puzzle', title: 'Foo', desc: '説明', emoji: '🎲', color: '#7cc4ff', load: () => import('./Foo.svelte') }`
    `genre` は同ファイル先頭の `genres` の id（トップページのジャンル分けに使う）
+   自作のオリジナル作品は `original: true` を付けるとトップ最上段に常時表示（それ以外は「定番ゲーム」として折りたたみ）
 3. push（Service Worker はビルド時に自動生成・自動更新）
 
 ## デザインシステム
