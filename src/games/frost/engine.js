@@ -1391,18 +1391,27 @@ export function createGame({ canvas, root, labelsEl, ui }) {
   // =====================================================================
   const camPos = new V3(0, 20, 18), camLook = new V3();
   const tmpC = new THREE.Color();
-  let nightK = 0, blizK = 0;
+  // 時刻 → 暗さ(0..1)。夕暮れ 84→106、夜明け 136→150 をなめらかにつなぐ
+  const smooth = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  const darkOf = (tm) => (tm < 120 ? smooth(84, 106, tm) : 1 - smooth(136, 150, tm));
+  const DUSK_SKY = new THREE.Color(0xe9a88c), DUSK_SUN = new THREE.Color(0xffa860);
+  let nightK = -1, blizK = 0;
   function visuals(dt, night, t) {
-    nightK += ((night ? 1 : 0) - nightK) * Math.min(1, dt * 0.8);
+    const dk = darkOf(S.time);
+    nightK = nightK < 0 ? dk : nightK + (dk - nightK) * Math.min(1, dt * 3);
     blizK += ((blizz ? 1 : 0) - blizK) * Math.min(1, dt * 0.7);
-    tmpC.copy(DAY_SKY).lerp(NIGHT_SKY, nightK).lerp(BLIZ_SKY.clone().lerp(NIGHT_SKY, nightK * 0.8), blizK);
+    const tw = 4 * nightK * (1 - nightK) * (1 - blizK); // 夕焼け・朝焼けの強さ
+    tmpC.copy(DAY_SKY).lerp(NIGHT_SKY, nightK).lerp(BLIZ_SKY.clone().lerp(NIGHT_SKY, nightK * 0.8), blizK).lerp(DUSK_SKY, tw * 0.55);
     scene.background.copy(tmpC); scene.fog.color.copy(tmpC);
     scene.fog.near = 30 - 22 * blizK - 6 * nightK; scene.fog.far = 90 - 55 * blizK - 20 * nightK;
     hemi.intensity = 1.7 - 1.25 * nightK - 0.3 * blizK;
     hemi.color.setHex(0xeef4ff).lerp(tmpC.setHex(0x6070a8), nightK);
     sun.intensity = 1.9 - 1.6 * nightK - 0.9 * blizK;
-    sun.color.setHex(0xfff6ea).lerp(tmpC.setHex(0x8fa8ff), nightK);
-    sun.position.set(player.x + 14, 30, player.z + 12); sun.target.position.set(player.x, 0, player.z);
+    sun.color.setHex(0xfff6ea).lerp(tmpC.setHex(0x8fa8ff), nightK).lerp(DUSK_SUN, tw * 0.7);
+    // 太陽（夜は月）が東から西へ動き、影の向きと長さが変わる
+    const th = TAU * (S.time - 50) / DAY_LEN;
+    sun.position.set(player.x - Math.sin(th) * 20, 30 - 11 * (1 - Math.cos(th)) / 2, player.z + 12);
+    sun.target.position.set(player.x, 0, player.z);
 
     // 炎
     const on = lit();
