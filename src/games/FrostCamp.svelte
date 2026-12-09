@@ -4,12 +4,12 @@
 
   let { game } = $props();
 
-  let root, canvas, labelsEl;
+  let root, canvas, labelsEl, mapEl = $state(null);
   let engine;
   const ui = $state({
     toast: '', day: 1, best: 1, night: false, fuel: 0, lit: false, flv: 1, warmth: 100, hp: 5, hpMax: 5,
     bag: 0, cap: 8, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
-    stock: { wood: 0, coal: 0, meat: 0 }, workers: 0, hit: 0, faint: 0, questDone: 0,
+    stock: { wood: 0, coal: 0, meat: 0, iron: 0 }, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1,
   });
   let started = $state(false);
   let hasSave = $state(false);
@@ -17,7 +17,7 @@
   let joyUI = $state(null); // { ox, oy, kx, ky }
   let muted = $state(false);
 
-  const make = () => { engine = createGame({ canvas, root, labelsEl, ui }); window.__frost = engine; muted = engine.audio.muted; };
+  const make = () => { engine = createGame({ canvas, root, labelsEl, ui, map: () => mapEl }); window.__frost = engine; muted = engine.audio.muted; };
   function toggleMute(e) {
     e?.stopPropagation();
     muted = !muted; engine.audio.setMuted(muted);
@@ -99,6 +99,7 @@
         <span class="pill">{ui.night ? '🌙' : '☀️'}<b>{ui.day}</b>日目</span>
         <span class="pill">👥<b>{ui.pop}</b>/{ui.beds}</span>
         <span class="pill" class:warmtemp={ui.temp > 0}>🌡️<b>{ui.temp}</b>℃</span>
+        {#if ui.area}<span class="pill area">{ui.area}</span>{/if}
         <button class="btn btn--icon snd" onpointerdown={(e) => e.stopPropagation()} onclick={toggleMute} aria-label={muted ? '音を出す' : 'ミュート'}>{muted ? '🔇' : '🔊'}</button>
       </div>
       <div class="bars">
@@ -115,7 +116,7 @@
         </div>
       </div>
       <div class="quest" class:pop={doneFx} onanimationend={() => (doneFx = false)}>
-        <span class="qn">{ui.qn <= ui.qmax && ui.quest.indexOf('日目を') < 0 ? `${ui.qn}/${ui.qmax}` : '∞'}</span>
+        <span class="qn">{ui.qn <= ui.qmax && ui.quest.indexOf('日目を') < 0 ? (ui.ch === 2 ? `2章 ${ui.qn - 20}/${ui.qmax - 20}` : `${ui.qn}/20`) : '∞'}</span>
         <span class="qt">{ui.quest}</span>
         {#if ui.qprog}<b class="qp">{ui.qprog}</b>{/if}
       </div>
@@ -129,9 +130,10 @@
         <button class="btn dropbtn" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.dropAll(); }}>降ろす</button>
       {/if}
       {#if ui.stock.wood + ui.stock.coal + ui.stock.meat > 0 || ui.workers}
-        <span class="pill small">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}</span>
+        <span class="pill small">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}{#if ui.ch === 2 || ui.stock.iron > 0}&nbsp;{ICON.iron}{ui.stock.iron}{/if}</span>
       {/if}
     </div>
+    {#if ui.ch === 2}<canvas class="minimap" bind:this={mapEl}></canvas>{/if}
   {/if}
 
   {#if joyUI}
@@ -191,6 +193,11 @@
   .labels :global(.lbl.pad .cost) { display: flex; gap: 6px; justify-content: center; font-size: 13px; margin-top: 1px; }
   .labels :global(.lbl.pad .cost .ok) { color: #7cf0a0; }
   .labels :global(.lbl.pile) { background: rgba(255, 255, 255, .85); color: #2a2440; border-radius: 8px; padding: 2px 7px; font-size: 13px; }
+  .labels :global(.lbl.boss) {
+    background: rgba(60, 10, 25, .85); border-radius: 10px; padding: 4px 9px 6px; font-size: 12px; color: #fff;
+  }
+  .labels :global(.lbl.boss i) { display: block; width: 90px; height: 6px; margin-top: 3px; background: rgba(255, 255, 255, .2); border-radius: 9px; overflow: hidden; }
+  .labels :global(.lbl.boss s) { display: block; height: 100%; background: #ff3b5c; text-decoration: none; }
   .labels :global(.lbl.bubble) {
     background: #fff; color: #2a2440; border-radius: 12px; padding: 4px 9px; font-size: 12px;
     animation: bob 1s ease-in-out infinite alternate;
@@ -273,6 +280,12 @@
   }
   .dropbtn { pointer-events: auto; min-height: 34px; padding: 0 14px; font-size: 13px; background: #fff; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
   .small { font-size: 12px; }
+  .area { font-weight: 800; }
+  .minimap {
+    position: absolute; inset: auto; right: calc(var(--safe-r) + 8px); bottom: calc(var(--safe-b) + 10px);
+    width: 108px; height: 108px; border-radius: 50%; pointer-events: none;
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, .7), 0 4px 10px rgba(0, 0, 0, .3);
+  }
 
   .joy {
     position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%;
