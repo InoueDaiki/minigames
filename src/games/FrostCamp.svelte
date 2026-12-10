@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
-  import { createGame, SAVE_KEY, ICON } from './frost/engine.js';
+  import { createGame, SAVE_KEY, ICON, UNLOCK } from './frost/engine.js';
+  const EXTRA = ['iron', 'crystal', 'obsidian', 'gear', 'star'];
 
   let { game } = $props();
 
@@ -9,7 +10,7 @@
   const ui = $state({
     toast: '', day: 1, best: 1, night: false, fuel: 0, lit: false, flv: 1, warmth: 100, hp: 5, hpMax: 5,
     bag: 0, cap: 8, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
-    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0 }, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '',
+    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0, obsidian: 0, gear: 0, star: 0 }, spring: false, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '',
   });
   let started = $state(false);
   let hasSave = $state(false);
@@ -130,7 +131,7 @@
         <button class="btn dropbtn" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.dropAll(); }}>降ろす</button>
       {/if}
       {#if ui.stock.wood + ui.stock.coal + ui.stock.meat > 0 || ui.workers}
-        <span class="pill small">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}{#if ui.ch >= 2 || ui.stock.iron > 0}&nbsp;{ICON.iron}{ui.stock.iron}{/if}{#if ui.ch >= 3 || ui.stock.crystal > 0}&nbsp;{ICON.crystal}{ui.stock.crystal}{/if}</span>
+        <span class="pill small stockpill">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}{#each EXTRA as t}{#if ui.ch >= UNLOCK[t] || ui.stock[t] > 0}&nbsp;{ICON[t]}{ui.stock[t]}{/if}{/each}</span>
       {/if}
     </div>
     {#if ui.ch >= 2}<canvas class="minimap" bind:this={mapEl}></canvas>{/if}
@@ -281,6 +282,7 @@
   .bottom.withmap { right: calc(var(--safe-r) + 124px); }
   .dropbtn { pointer-events: auto; min-height: 34px; padding: 0 14px; font-size: 13px; background: #fff; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
   .small { font-size: 12px; }
+  .stockpill { white-space: normal; flex-wrap: wrap; padding: 4px 11px; line-height: 1.35; max-width: 100%; }
   .area { font-weight: 800; }
   .minimap {
     position: absolute; inset: auto; right: calc(var(--safe-r) + 8px); bottom: calc(var(--safe-b) + 10px);
