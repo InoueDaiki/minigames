@@ -266,7 +266,7 @@ const LANDMARKS = {
       { coal: 300 + 40 * j, iron: 100 + 10 * j, crystal: 40, ...res(c, 40), flv: chFurn(c)[1] },
     ], (s) => s.q >= q0 + 7, { lm: lmId });
   }
-  add('yhut', 'lodge', W(REG.yeti, -10, 12), [{ wood: 400, coal: 160, iron: 80, star: 10 }], (s) => s.q >= CH[8] + 4, { label: '山小屋' });
+  add('yhut', 'lodge', W(REG.yeti, -10, 12), [{ wood: 400, coal: 160, iron: 80, star: 10 }], (s) => s.q >= CH[8] + 4, { title: '山小屋' });
   add('beacon3', 'beacon', W(REG.tower, -14, 12), [{ wood: 400, coal: 200, iron: 80, star: 10 }], (s) => s.q >= CH[10] + 4);
   add('beacon4', 'beacon', W(REG.tower, 10, -16), [{ wood: 400, coal: 200, iron: 80, star: 10 }], (s) => s.q >= CH[10] + 4);
 }
@@ -309,7 +309,8 @@ const southK = (x, z) => (z < 110 ? 0 : Math.max(sstep(SEA_Z - 8, SEA_Z + 2, z),
 export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   const snd = createAudio();
   // 位置つき効果音（プレイヤーから遠いほど小さく、16m 以上は鳴らさない）
-  const sAt = (name, x, z, v = 1) => { const d = Math.hypot(x - player.x, z - player.z); if (d < 16) snd.play(name, v * (1 - d / 16)); };
+  const sLast = {};
+  const sAt = (name, x, z, v = 1) => { const d = Math.hypot(x - player.x, z - player.z), now = performance.now(); if (d < 16 && !(now - (sLast[name] || 0) < 35)) { sLast[name] = now; snd.play(name, v * (1 - d / 16)); } };
   // =====================================================================
   // セーブデータ
   // =====================================================================
@@ -2605,21 +2606,29 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     // 支払い・燃料投入・受け取り
     player.depCd -= dt;
     if (player.depCd <= 0) {
+      // 続けて積み込む・積み下ろすほど速くなる（最初は 1 個ずつ、だんだん 1 回に何個も）
+      const run = player.depRun || 0, n = Math.min(8, 1 + Math.floor(run / 12));
       let did = false;
-      const pad = padAt(player.x, player.z);
-      const pileNear = pileAt(player.x, player.z);
-      if (!pileNear) player.noPick = false;
-      if (player.dump) {
-        // 「降ろす」: 資材置き場の近くなら置き場へ、それ以外は足元へ
-        const it = player.carrier.take(() => true);
-        if (!it) player.dump = null;
-        else if (player.dump === 'pile') toPile(it);
-        else { scene.remove(it.mesh); dropItem(it.type, player.x, player.z, it.wp, true); }
-        did = !!it;
-      } else if (pad) did = payPad(pad, player.carrier);
-      else if (Math.hypot(player.x, player.z) < 3.2) did = feedFurnace(player.carrier, true);
-      else if (pileNear && !player.noPick) did = takeFromPile(pileNear, player.carrier);
-      player.depCd = did ? 0.06 : 0.1;
+      for (let k = 0; k < n; k++) {
+        let d1 = false;
+        const pad = padAt(player.x, player.z);
+        const pileNear = pileAt(player.x, player.z);
+        if (!pileNear) player.noPick = false;
+        if (player.dump) {
+          // 「降ろす」: 資材置き場の近くなら置き場へ、それ以外は足元へ
+          const it = player.carrier.take(() => true);
+          if (!it) player.dump = null;
+          else if (player.dump === 'pile') toPile(it);
+          else { scene.remove(it.mesh); dropItem(it.type, player.x, player.z, it.wp, true); }
+          d1 = !!it;
+        } else if (pad) d1 = payPad(pad, player.carrier);
+        else if (Math.hypot(player.x, player.z) < 3.2) d1 = feedFurnace(player.carrier, true);
+        else if (pileNear && !player.noPick) d1 = takeFromPile(pileNear, player.carrier);
+        if (!d1) break;
+        did = true;
+      }
+      player.depRun = did ? run + 1 : 0;
+      player.depCd = did ? Math.max(0.025, 0.06 / (1 + run * 0.05)) : 0.1;
     }
     // 落ちている肉を拾う
     for (let i = drops.length - 1; i >= 0; i--) {
