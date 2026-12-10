@@ -9,7 +9,7 @@
   const ui = $state({
     toast: '', day: 1, best: 1, night: false, fuel: 0, lit: false, flv: 1, warmth: 100, hp: 5, hpMax: 5,
     bag: 0, cap: 8, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
-    stock: { wood: 0, coal: 0, meat: 0, iron: 0 }, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1,
+    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0 }, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '',
   });
   let started = $state(false);
   let hasSave = $state(false);
@@ -116,7 +116,7 @@
         </div>
       </div>
       <div class="quest" class:pop={doneFx} onanimationend={() => (doneFx = false)}>
-        <span class="qn">{ui.qn <= ui.qmax && ui.quest.indexOf('日目を') < 0 ? (ui.ch === 2 ? `2章 ${ui.qn - 20}/${ui.qmax - 20}` : `${ui.qn}/20`) : '∞'}</span>
+        <span class="qn">{ui.qlabel}</span>
         <span class="qt">{ui.quest}</span>
         {#if ui.qprog}<b class="qp">{ui.qprog}</b>{/if}
       </div>
@@ -124,16 +124,16 @@
       {#if ui.toast}<div class="toast">{ui.toast}</div>{/if}
     </div>
 
-    <div class="bottom">
+    <div class="bottom" class:withmap={ui.ch >= 2}>
       <span class="pill bag">🎒<b>{ui.bag}</b></span>
       {#if ui.bag > 0}
         <button class="btn dropbtn" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.dropAll(); }}>降ろす</button>
       {/if}
       {#if ui.stock.wood + ui.stock.coal + ui.stock.meat > 0 || ui.workers}
-        <span class="pill small">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}{#if ui.ch === 2 || ui.stock.iron > 0}&nbsp;{ICON.iron}{ui.stock.iron}{/if}</span>
+        <span class="pill small">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}{#if ui.ch >= 2 || ui.stock.iron > 0}&nbsp;{ICON.iron}{ui.stock.iron}{/if}{#if ui.ch >= 3 || ui.stock.crystal > 0}&nbsp;{ICON.crystal}{ui.stock.crystal}{/if}</span>
       {/if}
     </div>
-    {#if ui.ch === 2}<canvas class="minimap" bind:this={mapEl}></canvas>{/if}
+    {#if ui.ch >= 2}<canvas class="minimap" bind:this={mapEl}></canvas>{/if}
   {/if}
 
   {#if joyUI}
@@ -276,8 +276,9 @@
   }
   .bottom {
     position: absolute; left: calc(var(--safe-l) + 8px); bottom: calc(var(--safe-b) + 10px);
-    display: flex; gap: 6px; pointer-events: none; flex-wrap: wrap;
+    display: flex; gap: 6px; pointer-events: none; flex-wrap: wrap; align-items: flex-end;
   }
+  .bottom.withmap { right: calc(var(--safe-r) + 124px); }
   .dropbtn { pointer-events: auto; min-height: 34px; padding: 0 14px; font-size: 13px; background: #fff; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
   .small { font-size: 12px; }
   .area { font-weight: 800; }
