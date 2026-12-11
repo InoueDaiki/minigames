@@ -1576,6 +1576,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       return alongOf(ra, o.x, o.z) > alongOf(ra, out.x, out.z) + 1 && Math.abs(perpOf(ra, o.x, o.z)) > GAP_W - 1.5 ? out : rIn(ra);
     }
     if (!regOpen(rb)) return null;
+    // すでに裂け目の道に入っていれば奥へ（入口へ戻ろうとして入口で行ったり来たりしないように）
+    if (alongOf(rb, o.x, o.z) > OUTER_R - 13 && Math.abs(perpOf(rb, o.x, o.z)) < GAP_W) return rOut(rb);
     const i = rIn(rb);
     return Math.hypot(o.x - i.x, o.z - i.z) > 1.5 ? i : rOut(rb);
   }
