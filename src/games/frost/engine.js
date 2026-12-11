@@ -3000,13 +3000,13 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   let wasNight = null;
   let saveT = 5, uiT = 0, jobT = 0, stepT = 0, bossT = 0;
 
+  // 荷降ろしは資材置き場の近くでだけできる（地面には置かない）
   function dropAll() {
-    if (!player.carrier.n || player.dump) return;
-    const nearPile = nearPileArea(player.x, player.z);
-    player.dump = nearPile ? 'pile' : 'ground';
+    if (!player.carrier.n || player.dump || !nearPileArea(player.x, player.z)) return;
+    player.dump = 'pile';
     player.noPick = true;
     snd.play('drop');
-    say(nearPile ? '📦 資材置き場に降ろした' : '🎒 足元に降ろした（離れてから近づくとまた拾える）', 2.2);
+    say('📦 資材置き場に降ろした', 2.2);
   }
 
   function collapse(why) {
@@ -3202,11 +3202,10 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         const pileNear = pileAt(player.x, player.z);
         if (!pileNear) player.noPick = false;
         if (player.dump) {
-          // 「降ろす」: 資材置き場の近くなら置き場へ、それ以外は足元へ
-          const it = player.carrier.take(() => true);
+          // 「降ろす」: 資材置き場へだけ置く。途中で置き場から離れたら、残りは背負ったまま
+          const it = nearPileArea(player.x, player.z) ? player.carrier.take(() => true) : null;
           if (!it) player.dump = null;
-          else if (player.dump === 'pile') toPile(it);
-          else { scene.remove(it.mesh); dropItem(it.type, player.x, player.z, it.wp, true); }
+          else toPile(it);
           d1 = !!it;
         } else if (pad) d1 = payPad(pad, player.carrier);
         else if (Math.hypot(player.x, player.z) < 3.2) d1 = feedFurnace(player.carrier, true);
@@ -3543,6 +3542,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     ui.fuel = Math.round((S.fuel / maxFuel()) * 100); ui.lit = lit(); ui.flv = flv();
     ui.warmth = Math.max(0, Math.round(player.warmth)); ui.hp = Math.ceil(player.hp); ui.hpMax = HP_MAX;
     ui.bag = player.carrier.n; ui.cap = player.carrier.cap;
+    ui.canUnload = player.carrier.n > 0 && !player.dump && !!nearPileArea(player.x, player.z);
     ui.pop = S.pop; ui.beds = beds();
     ui.quest = q ? q.t : `${S.day}日目を生きのびよう（最高 ${S.best}日）`;
     const pr = q?.prog?.();
