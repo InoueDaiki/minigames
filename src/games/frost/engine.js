@@ -3685,12 +3685,14 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (cv.width !== px) { cv.width = cv.height = px; }
     // 第3章からは南の海まで入るように、少し南を中心に広く映す
     const ch3 = S.q >= CH3, wide = S.q >= CH[4], mz = wide ? 8 : ch3 ? 36 : 0, ext = wide ? 214 : ch3 ? 178 : OUTER_R;
+    // 拡大表示のときはアイコンが大きくなりすぎないようにする
+    const u = px > 300 ? 300 + (px - 300) * 0.4 : px;
     const g = cv.getContext('2d'), c = px / 2, k = (c - 4) / ext;
     const X = (x) => c + x * k, Z = (z) => c + (z - mz) * k;
     g.clearRect(0, 0, px, px);
     g.save();
     g.beginPath(); g.arc(c, c, c - 2, 0, TAU); g.clip();
-    g.fillStyle = 'rgba(20,28,48,.82)'; g.fillRect(0, 0, px, px);
+    g.fillStyle = px > 300 ? '#141c30' : 'rgba(20,28,48,.82)'; g.fillRect(0, 0, px, px); // 拡大中は下の景色を透かさない
     if (ch3) {
       g.fillStyle = '#7fb3cc'; g.fillRect(0, Z(SEA_Z), px, px); // 凍った海
       if (southOpen()) {
@@ -3721,20 +3723,20 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (cartLv()) { g.strokeStyle = '#8a6a4a'; g.lineWidth = Math.max(1.5, 1.2 * k); g.beginPath(); RAIL.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.stroke(); }
     if (S.found.lake) { g.fillStyle = '#9fd4ea'; g.beginPath(); g.arc(X(AREAS.lake.x), Z(AREAS.lake.z), LAKE_R * k, 0, TAU); g.fill(); }
     if (lit()) { g.fillStyle = 'rgba(255,150,60,.55)'; g.beginPath(); g.arc(X(0), Z(0), heat.cur * k, 0, TAU); g.fill(); }
-    g.font = `${Math.round(px * 0.09)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `${Math.round(u * 0.09)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const key in AREAS) if (S.found[key] && key !== 'coast') g.fillText(AREAS[key].icon, X(AREAS[key].x), Z(AREAS[key].z));
     for (const p of warmPads) if (S.built[p.id] && p.kind !== 'lighthouse') g.fillText('🔥', X(p.x), Z(p.z));
     g.fillStyle = '#5fd0ff';
-    for (const o of people) if (o.state === 'wild') { g.beginPath(); g.arc(X(o.x), Z(o.z), px * 0.018, 0, TAU); g.fill(); }
+    for (const o of people) if (o.state === 'wild') { g.beginPath(); g.arc(X(o.x), Z(o.z), u * 0.018, 0, TAU); g.fill(); }
     for (const d of DOGS) if (d.state === 'wild' && S.q >= CH[d.ch] + 1 && S.found[d.id]) g.fillText('🐕', X(d.x), Z(d.z));
     g.fillStyle = '#ff3b5c';
-    for (const bw of wolves) if (bw.boss) { g.beginPath(); g.arc(X(bw.x), Z(bw.z), px * 0.03, 0, TAU); g.fill(); }
+    for (const bw of wolves) if (bw.boss) { g.beginPath(); g.arc(X(bw.x), Z(bw.z), u * 0.03, 0, TAU); g.fill(); }
     const q = QUESTS[S.q], tg = q && q.target();
-    if (tg) { g.fillStyle = '#ffd23f'; g.strokeStyle = '#3a2a00'; g.lineWidth = 2; g.beginPath(); g.arc(X(tg.x), Z(tg.z), px * 0.03, 0, TAU); g.fill(); g.stroke(); }
+    if (tg) { g.fillStyle = '#ffd23f'; g.strokeStyle = '#3a2a00'; g.lineWidth = 2; g.beginPath(); g.arc(X(tg.x), Z(tg.z), u * 0.03, 0, TAU); g.fill(); g.stroke(); }
     // 自分（向きつきの三角）
     g.translate(X(player.x), Z(player.z)); g.rotate(-player.face + Math.PI);
     g.fillStyle = '#ff5a3a'; g.strokeStyle = '#fff'; g.lineWidth = 2;
-    const sz = px * 0.05;
+    const sz = u * 0.05;
     g.beginPath(); g.moveTo(0, -sz); g.lineTo(sz * 0.7, sz * 0.7); g.lineTo(-sz * 0.7, sz * 0.7); g.closePath(); g.fill(); g.stroke();
     g.restore();
   }
