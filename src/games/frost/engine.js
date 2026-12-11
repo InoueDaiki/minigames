@@ -1920,6 +1920,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   // 鉱山トロッコ: 積み場にたまった荷を、線路で村の終点まで運んで資材置き場に入れる
   // =====================================================================
   const cart = { d: CART_DOCK, mode: 'dock', t: 0, g: null, ore: null, label: null };
+  const dropStack = [];
   const cartLv = () => S.built.cart || 0;
   const sumOf = (o) => { let n = 0; for (const t in o) n += o[t] || 0; return n; };
   // 走っている途中でセーブされた荷は、積み場に戻しておく（読み込み時はトロッコが積み場にいる）
@@ -1953,10 +1954,35 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     scene.add(g);
     cart.g = g;
     cart.label = mkLabel('pile');
+    // 積み場の台の上の荷（トロッコが出ているあいだは、ここに貯めておく）
+    for (let i = 0; i < 27; i++) {
+      const m = makeItem('iron'), c = i % 3, r = Math.floor(i / 3) % 3, l = Math.floor(i / 9);
+      m.position.set(CART_DROP.x + (c - 1) * 0.42, 0.3 + l * 0.22, CART_DROP.z + (r - 1) * 0.42);
+      m.visible = false; scene.add(m); dropStack.push(m);
+    }
     placeCart();
     if (anim) burst(g.position.x, g.position.z, 0xffffff, 18);
     return g;
   }
+  // トロッコが積み場にいて、まだ積めるか
+  const cartRoom = () => cart.mode === 'dock' && sumOf(S.cartWait) < CART_LV[cartLv()].cap;
+  // 台の上に見せる荷: トロッコが積み場にいるときは、積みきれない分だけ
+  function showDropStack() {
+    let skip = cart.mode === 'dock' ? CART_LV[cartLv()].cap : 0, i = 0;
+    for (const t of TYPES) {
+      for (let n = S.cartWait[t] || 0; n > 0 && i < dropStack.length; n--) {
+        if (skip > 0) { skip--; continue; }
+        const m = dropStack[i++];
+        if (m.geometry !== ITEM_GEO[t]) m.geometry = ITEM_GEO[t];
+        m.visible = true;
+      }
+    }
+    for (; i < dropStack.length; i++) dropStack[i].visible = false;
+  }
+  const dropTop = () => {
+    const n = Math.min(dropStack.length - 1, Math.max(0, sumOf(S.cartWait) - (cart.mode === 'dock' ? CART_LV[cartLv()].cap : 0)));
+    return new V3(CART_DROP.x, 0.45 + Math.floor(n / 9) * 0.22, CART_DROP.z);
+  };
   function placeCart() {
     const r = railAt(cart.d);
     cart.g.position.set(r.x, 0, r.z); cart.g.rotation.y = r.a;
@@ -1964,9 +1990,10 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   // 荷を積み場へ（仲間もプレイヤーも）
   function toCart(it) {
     sAt('put', CART_DROP.x, CART_DROP.z, 0.6);
+    // トロッコがいなければ（または満杯なら）、手前の台の上に置いておく
+    const r = railAt(CART_DOCK), to = cartRoom() ? new V3(r.x, 0.9, r.z) : dropTop();
     S.cartWait[it.type] = (S.cartWait[it.type] || 0) + 1;
-    const r = railAt(CART_DOCK);
-    fly(it.mesh, it.wp, new V3(r.x, 0.9, r.z), 0.3, () => scene.remove(it.mesh));
+    fly(it.mesh, it.wp, to, 0.3, () => scene.remove(it.mesh));
   }
   function updCart(dt) {
     const lv = cartLv();
@@ -2001,11 +2028,12 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const ride = sumOf(S.cartRide), wait = sumOf(S.cartWait);
     cart.ore.visible = ride > 0 || (cart.mode === 'dock' && wait > 0);
     if (cart.mode !== 'dock') cart.g.position.y = Math.abs(Math.sin(cart.d * 3)) * 0.03;
+    showDropStack();
     const near = Math.hypot(cart.g.position.x - player.x, cart.g.position.z - player.z) < 20;
     cart.label.show = near;
     if (near) {
       cart.label.pos.set(cart.g.position.x, 2.0, cart.g.position.z);
-      cart.label.set(cart.mode === 'dock' ? `🛤️ ${Math.min(wait, L.cap)}/${L.cap}` : cart.mode === 'go' ? `🛤️ 村へ ${ride}` : '🛤️ もどり中');
+      cart.label.set(cart.mode === 'dock' ? `🛤️ ${Math.min(wait, L.cap)}/${L.cap}` : (cart.mode === 'go' ? `🛤️ 村へ ${ride}` : '🛤️ もどり中') + (wait ? ` ・台に ${wait}` : ''));
     }
   }
 
@@ -2737,7 +2765,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         if (ok) { o.task = 'drop'; o.t = 0; }
       } else if (o.task === 'drop') {
         o.t -= dt;
-        if (viaCart) { const r = railAt(CART_DOCK); faceTo(o, r.x, r.z, dt); } else faceTo(o, PILE[type].x, PILE[type].z, dt);
+        if (viaCart) { const r = cartRoom() ? railAt(CART_DOCK) : CART_DROP; faceTo(o, r.x, r.z, dt); } else faceTo(o, PILE[type].x, PILE[type].z, dt);
         if (o.t <= 0) { const it = o.carrier.take(() => true); if (it) { (viaCart ? toCart : toPile)(it); o.t = 0.12; } else o.task = ''; }
       } else {
         let n = o.node;
