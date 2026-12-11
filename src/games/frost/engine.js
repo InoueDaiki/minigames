@@ -1559,7 +1559,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   const padGeo = new THREE.PlaneGeometry(2.6, 2.6).rotateX(-Math.PI / 2);
   const fillGeo = new THREE.PlaneGeometry(2.3, 2.3).rotateX(-Math.PI / 2).translate(0, 0, -1.15);
   const pads = PADS.map((d) => {
-    const p = { ...d, pend: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0 }, bld: null, inner: Math.hypot(d.x, d.z) < WORLD_R };
+    const p = { ...d, pend: Object.fromEntries(TYPES.map((t) => [t, 0])), bld: null, inner: Math.hypot(d.x, d.z) < WORLD_R };
     p.grp = new THREE.Group();
     p.plate = new THREE.Mesh(padGeo, new THREE.MeshBasicMaterial({ map: padTex, transparent: true, depthWrite: false }));
     p.fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({ color: 0x7cf0a0, transparent: true, opacity: 0.45, depthWrite: false }));
