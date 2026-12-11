@@ -167,6 +167,7 @@ const KIND = {
   pass: { name: '峠の雪かき', icon: '🏔️', r: 0 },
   outpost: { name: '前哨キャンプ', icon: '🔥', r: 0.7 },
   ironmine: { name: '採鉄所', icon: '⚒️', r: 1.6 },
+  cart: { name: 'トロッコ', icon: '🛤️', r: 0 },
   glacier: { name: '氷河の裂け目', icon: '🧊', r: 0 },
   beacon: { name: 'のろし台', icon: '🔥', r: 0.6 },
   quarry: { name: '氷晶採掘場', icon: '💎', r: 1.6 },
@@ -213,6 +214,8 @@ const PADS = [
   P('pass_n', 'pass', 0, -45, [{ wood: 80, coal: 30 }], (s) => s.q >= CH2, { pass: 0 }),
   P('outpost', 'outpost', -7, -88, [{ wood: 40, coal: 20 }], (s) => s.q >= CH2 + 3),
   P('ironmine', 'ironmine', 7, -90, [{ wood: 80, coal: 30, iron: 10 }, { wood: 150, coal: 60, iron: 30, flv: 7 }, { wood: 250, coal: 120, iron: 60, flv: 9 }], (s) => s.q >= CH2 + 4),
+  // 北の廃坑の壊れたトロッコ: 直すと鉄を村まで運んでくれる（採鉄所を建てたあと）
+  P('cart', 'cart', -3.4, -103.5, [{ wood: 150, coal: 60, iron: 30, flv: 7 }, { wood: 250, coal: 120, iron: 60, flv: 9 }, { wood: 350, coal: 160, iron: 90, crystal: 20, flv: 11 }], (s) => s.built.ironmine > 0),
   P('lodge1', 'lodge', -16, -3, [{ wood: 90, coal: 30, iron: 8 }], (s) => s.q >= CH2 + 3),
   P('lodge2', 'lodge', 17, 8, [{ wood: 120, coal: 45, iron: 15 }], (s) => s.q >= CH2 + 6),
   P('lodge3', 'lodge', -4, 16, [{ wood: 160, coal: 60, iron: 25 }], (s) => s.q >= CH2 + 6 && flvOf(s) >= 8),
@@ -294,6 +297,34 @@ const PILE = {
   obsidian: { x: 3.6, z: 5.5 }, gear: { x: 3.6, z: 7.8 }, star: { x: 5.2, z: 7.8 },
 };
 
+// 鉱山トロッコ: 採鉄所そばの積み場から北の峠を通って村の北の終点まで
+const RAIL = [[-5.8, -101.5], [-5.8, -97], [-3, -86], [-3, -17]];
+const RAIL_SEG = RAIL.slice(1).map(([x, z], i) => Math.hypot(x - RAIL[i][0], z - RAIL[i][1]));
+const RAIL_LEN = RAIL_SEG.reduce((a, b) => a + b, 0);
+const CART_DOCK = 2.5; // 積み場（線路の始点からの距離）
+const CART_DROP = { x: -4.3, z: -99 }; // 荷を降ろす所（積み場の横）
+const CART_LV = [null, { cap: 12, v: 6 }, { cap: 24, v: 9 }, { cap: 36, v: 12 }];
+const CART_WAIT = 40; // 満杯にならなくても、この秒数たつと出発
+function railAt(d) {
+  d = Math.max(0, Math.min(RAIL_LEN, d));
+  for (let i = 0; i < RAIL_SEG.length; i++) {
+    if (d <= RAIL_SEG[i] || i === RAIL_SEG.length - 1) {
+      const [ax, az] = RAIL[i], [bx, bz] = RAIL[i + 1], k = Math.min(1, d / RAIL_SEG[i]);
+      return { x: ax + (bx - ax) * k, z: az + (bz - az) * k, a: Math.atan2(bx - ax, bz - az) };
+    }
+    d -= RAIL_SEG[i];
+  }
+}
+const railDist = (x, z) => {
+  let m = 1e9;
+  for (let i = 0; i < RAIL_SEG.length; i++) {
+    const [ax, az] = RAIL[i], [bx, bz] = RAIL[i + 1], dx = bx - ax, dz = bz - az;
+    const k = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+    m = Math.min(m, Math.hypot(x - ax - dx * k, z - az - dz * k));
+  }
+  return m;
+};
+
 const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
 // 尾根の高さの係数（峠の道の上は 0）
 function ridgeMask(x, z) {
@@ -343,6 +374,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     obsidianIn: 0, gearIn: 0, starIn: 0,
     miners: 5, kids: 5, soldiers: 6, nomads: 5, climbers: 5, citizens: 8, captives: 6,
     chSeen: 1, spring: false,
+    // トロッコ: 積み場で待っている荷と、走っている荷（種類ごとの数）
+    cartWait: {}, cartRide: {},
     // 犬ぞり: 連れ帰った犬（id → 1）、🛷 をオフにしているか
     dogs: {}, sledOff: false,
   });
@@ -607,12 +640,14 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     // 雪だまり（村の中と雪原）
     for (let i = 0; i < 46; i++) {
       const a = rnd() * TAU, r = 16 + rnd() * 34, x = Math.cos(a) * r, z = Math.sin(a) * r;
-      put(part(Ico(0.4 + rnd() * 0.6), 0xe8eef8, [x, 0, z], [0, rnd() * 3, 0], [1.6, 0.28, 1.2]), x, z);
+      const pt = part(Ico(0.4 + rnd() * 0.6), 0xe8eef8, [x, 0, z], [0, rnd() * 3, 0], [1.6, 0.28, 1.2]);
+      if (railDist(x, z) > 2) put(pt, x, z); // トロッコの線路の上には置かない
     }
     for (let i = 0; i < 160; i++) {
       const a = rnd() * TAU, r = RIDGE_OUT + 3 + rnd() * (OUTER_R - RIDGE_OUT - 5), x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (Math.hypot(x - AREAS.lake.x, z - AREAS.lake.z) < LAKE_R + 2) continue;
-      put(part(Ico(0.5 + rnd() * 0.9), 0xe8eef8, [x, 0, z], [0, rnd() * 3, 0], [1.7, 0.3, 1.3]), x, z);
+      const pt = part(Ico(0.5 + rnd() * 0.9), 0xe8eef8, [x, 0, z], [0, rnd() * 3, 0], [1.7, 0.3, 1.3]);
+      if (railDist(x, z) > 2.4) put(pt, x, z);
     }
     for (const list of sect) {
       if (!list.length) continue;
@@ -1249,6 +1284,14 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         if (outer(x, z) && !nearArea(x, z, 4) && ok(x, z, 3.1)) addNode('coal', x, z);
       }
     }
+    // トロッコの線路の上にあるものは横へよける（線路はほぼ南北なので東西へずらす）
+    for (const n of nodes) {
+      const need = (n.type === 'wood' ? 1.9 : 1.2) + n.r * n.s;
+      if (railDist(n.x, n.z) >= need) continue;
+      const sx = n.x < -4.4 ? -1 : 1;
+      for (let i = 0; i < 40 && railDist(n.x, n.z) < need; i++) n.x += sx * 0.2;
+      for (const m of [n.full, n.stub]) m.position.x = n.x;
+    }
   }
   function deplete(n) {
     n.amt = 0; n.regen = NODE[n.type].regen;
@@ -1267,6 +1310,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   // 雪原の名所
   // =====================================================================
   const steam = [];
+  let wreckM = null;
   {
     const parts = [];
     const at = (A, dx, dz) => [A.x + dx, A.z + dz];
@@ -1283,7 +1327,9 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       extraCol.push({ x, z, r: 1.6 }, { x, z: z - 2.4, r: 2.2 });
       for (let i = 0; i < 9; i++) parts.push(part(Box(1.4, 0.06, 0.18), 0x4a3524, [x + 0.2, 0.03, z + 2 + i * 0.9]));
       parts.push(part(Box(0.08, 0.08, 8), 0x555a62, [x - 0.3, 0.09, z + 5.6]), part(Box(0.08, 0.08, 8), 0x555a62, [x + 0.7, 0.09, z + 5.6]));
-      parts.push(part(Box(1.0, 0.6, 0.7), 0x6a4a3a, [x + 2.6, 0.35, z + 7.5], [0.2, 0.5, 1.3]), part(Ico(0.3), 0xc0602a, [x + 2.9, 0.2, z + 8.2]));
+      // 壊れたトロッコ（直すと消えて、線路の上に新しいトロッコが出る）
+      wreckM = meshOf(merged([part(Box(1.0, 0.6, 0.7), 0x6a4a3a, [x + 2.6, 0.35, z + 7.5], [0.2, 0.5, 1.3]), part(Ico(0.3), 0xc0602a, [x + 2.9, 0.2, z + 8.2])]));
+      scene.add(wreckM);
     }
     // 温泉: 湯気の立つ池と岩
     {
@@ -1682,7 +1728,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   }
   function padPos(p) {
     // 建った後の強化マスは建物の手前
-    if (padLevel(p) > 0 && p.kind !== 'up' && p.kind !== 'furnace') return { x: p.x, z: p.z + 2.5 };
+    if (padLevel(p) > 0 && p.kind !== 'up' && p.kind !== 'furnace' && p.kind !== 'cart') return { x: p.x, z: p.z + 2.5 };
     return { x: p.x, z: p.z };
   }
   const paidOf = (p) => (S.paid[p.id] ||= {});
@@ -1698,6 +1744,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     let o;
     if (p.kind === 'pass') { openPass(p, anim); return; }
     if (p.kind === 'gap') { openGap(REG[p.rg || 'coast'], anim); return; }
+    if (p.kind === 'cart') { p.bld = buildCart(anim); return; }
     if (p.kind === 'heater' || p.kind === 'outpost') o = makeHeater(p.kind === 'outpost');
     else if (p.kind === 'beacon') o = makeBeacon();
     else if (p.kind === 'lighthouse') { o = makeLighthouse(); o.userData.set(padLevel(p)); }
@@ -1794,6 +1841,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       }[p.kind];
       const lhMsg = ['', '', '🏮 灯台の塔が建った！あとは火をともすだけ', '🏮 灯台に火がともった！光が凍てつく海を照らす'];
       if (p.kind === 'landmark' && lv > 1) { say(LANDMARKS[p.lm].msgs[1], 4); snd.play('level'); }
+      else if (p.kind === 'cart') { say(['', '🛤️ トロッコが直った！採鉄所の鉄を線路で村まで運ぶ', '🛤️ トロッコ Lv2！たくさん積めて速くなった。積み場で荷を降ろせる', '🛤️ トロッコ Lv3！もっと速く、採鉄所の働き手が1人増えた'][lv], 4); if (lv > 1) snd.play('level'); }
       else if (p.kind === 'kennel') say(lv > 1 ? `🛷 犬ぞり Lv${lv}！犬を${lv}匹までつなげる` : dogCount() ? '🛷 犬ぞりができた！村の外では犬が引いてくれる。肉を背中に積んでおこう' : '🛷 犬ぞりができた！各地の迷い犬を探して連れ帰ろう', 4);
       else if (p.kind === 'outpost' && p.title) say(`🔥 ${p.title}！ここで暖まれる。倒れてもここで目覚める`);
       else say(p.kind === 'lighthouse' ? lhMsg[lv] || msg : lv > 1 ? `${KIND[p.kind].icon} ${KIND[p.kind].name} Lv${lv}！働き手が増えた` : msg);
@@ -1867,6 +1915,99 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   // 「降ろす」で置き場に置かれる範囲: 出ている板のどれかから 2.6 以内
   const nearPileArea = (x, z) => S.built.pile && TYPES.some((t) => pileOpen(t)
     && Math.hypot(Math.max(0, Math.abs(x - PILE[t].x) - 0.68), Math.max(0, Math.abs(z - PILE[t].z) - 0.95)) < 2.6);
+
+  // =====================================================================
+  // 鉱山トロッコ: 積み場にたまった荷を、線路で村の終点まで運んで資材置き場に入れる
+  // =====================================================================
+  const cart = { d: CART_DOCK, mode: 'dock', t: 0, g: null, ore: null, label: null };
+  const cartLv = () => S.built.cart || 0;
+  const sumOf = (o) => { let n = 0; for (const t in o) n += o[t] || 0; return n; };
+  // 走っている途中でセーブされた荷は、積み場に戻しておく（読み込み時はトロッコが積み場にいる）
+  for (const t in S.cartRide) S.cartWait[t] = (S.cartWait[t] || 0) + S.cartRide[t];
+  S.cartRide = {};
+  // Lv2 からはプレイヤーも積み場で荷を降ろせる
+  const nearCart = (x, z) => cartLv() >= 2 && Math.hypot(x - CART_DROP.x, z - CART_DROP.z) < 2.4;
+  function buildCart(anim) {
+    if (wreckM) wreckM.visible = false;
+    // 線路（枕木とレール）、積み場の台、終点の車止め
+    const parts = [];
+    let d = 0.4;
+    while (d < RAIL_LEN) { const r = railAt(d); parts.push(part(Box(1.4, 0.06, 0.18), 0x4a3524, [r.x, 0.03, r.z], [0, r.a, 0])); d += 0.9; }
+    RAIL_SEG.forEach((len, i) => {
+      const [ax, az] = RAIL[i], [bx, bz] = RAIL[i + 1], a = Math.atan2(bx - ax, bz - az), mx = (ax + bx) / 2, mz = (az + bz) / 2;
+      for (const o of [-0.5, 0.5]) parts.push(part(Box(0.08, 0.08, len + 0.1), 0x555a62, [mx + Math.cos(a) * o, 0.09, mz - Math.sin(a) * o], [0, a, 0]));
+    });
+    parts.push(part(Box(1.5, 0.16, 1.5), 0x6a4a30, [CART_DROP.x, 0.08, CART_DROP.z]));
+    const [ex, ez] = RAIL[RAIL.length - 1];
+    parts.push(part(Box(1.6, 0.5, 0.3), 0x7a5536, [ex, 0.25, ez + 0.6]), part(Box(0.2, 0.7, 0.2), 0x4a3524, [ex - 0.7, 0.35, ez + 0.75]), part(Box(0.2, 0.7, 0.2), 0x4a3524, [ex + 0.7, 0.35, ez + 0.75]));
+    const rails = meshOf(merged(parts)); rails.castShadow = false; scene.add(rails);
+    // トロッコ本体
+    const g = new THREE.Group();
+    g.add(meshOf(merged([
+      part(Box(1.0, 0.55, 1.4), 0x6a4a3a, [0, 0.55, 0]),
+      part(Box(1.06, 0.1, 1.46), 0x3a3d45, [0, 0.8, 0]), part(Box(1.06, 0.1, 1.46), 0x3a3d45, [0, 0.35, 0]),
+      ...[[-0.5, -0.45], [0.5, -0.45], [-0.5, 0.45], [0.5, 0.45]].map(([x, z]) => part(Cyl(0.2, 0.2, 0.1, 10), 0x2a2b30, [x, 0.2, z], [0, 0, Math.PI / 2])),
+    ])));
+    cart.ore = meshOf(merged([part(Ico(0.36), 0x6a6470, [-0.15, 0.85, -0.25], [0, 0, 0], [1.2, 0.6, 1]), part(Ico(0.32), 0x6a6470, [0.18, 0.85, 0.25], [0, 0, 0], [1.1, 0.6, 1]), part(Ico(0.12), 0xc0602a, [0.05, 1.02, 0])]));
+    cart.ore.visible = false; g.add(cart.ore);
+    scene.add(g);
+    cart.g = g;
+    cart.label = mkLabel('pile');
+    placeCart();
+    if (anim) burst(g.position.x, g.position.z, 0xffffff, 18);
+    return g;
+  }
+  function placeCart() {
+    const r = railAt(cart.d);
+    cart.g.position.set(r.x, 0, r.z); cart.g.rotation.y = r.a;
+  }
+  // 荷を積み場へ（仲間もプレイヤーも）
+  function toCart(it) {
+    sAt('put', CART_DROP.x, CART_DROP.z, 0.6);
+    S.cartWait[it.type] = (S.cartWait[it.type] || 0) + 1;
+    const r = railAt(CART_DOCK);
+    fly(it.mesh, it.wp, new V3(r.x, 0.9, r.z), 0.3, () => scene.remove(it.mesh));
+  }
+  function updCart(dt) {
+    const lv = cartLv();
+    if (!lv || !cart.g) return;
+    const L = CART_LV[lv];
+    if (cart.mode === 'dock') {
+      const w = sumOf(S.cartWait);
+      if (w > 0) cart.t += dt;
+      if (w >= L.cap || (w > 0 && cart.t >= CART_WAIT)) {
+        let k = L.cap;
+        for (const t of TYPES) {
+          const m = Math.min(k, S.cartWait[t] || 0);
+          if (m) { S.cartRide[t] = (S.cartRide[t] || 0) + m; S.cartWait[t] -= m; k -= m; }
+        }
+        cart.mode = 'go'; cart.t = 0;
+        sAt('pick', cart.g.position.x, cart.g.position.z, 0.8);
+      }
+    } else if (cart.mode === 'go') {
+      cart.d += L.v * dt;
+      if (cart.d >= RAIL_LEN) {
+        cart.d = RAIL_LEN;
+        for (const t in S.cartRide) { const m = S.cartRide[t]; S.stock[t] += m; if (IN_KEY[t]) S[IN_KEY[t]] += m; }
+        S.cartRide = {};
+        cart.mode = 'back';
+        sAt('put', cart.g.position.x, cart.g.position.z, 0.8);
+      }
+    } else {
+      cart.d -= L.v * dt;
+      if (cart.d <= CART_DOCK) { cart.d = CART_DOCK; cart.mode = 'dock'; cart.t = 0; }
+    }
+    placeCart();
+    const ride = sumOf(S.cartRide), wait = sumOf(S.cartWait);
+    cart.ore.visible = ride > 0 || (cart.mode === 'dock' && wait > 0);
+    if (cart.mode !== 'dock') cart.g.position.y = Math.abs(Math.sin(cart.d * 3)) * 0.03;
+    const near = Math.hypot(cart.g.position.x - player.x, cart.g.position.z - player.z) < 20;
+    cart.label.show = near;
+    if (near) {
+      cart.label.pos.set(cart.g.position.x, 2.0, cart.g.position.z);
+      cart.label.set(cart.mode === 'dock' ? `🛤️ ${Math.min(wait, L.cap)}/${L.cap}` : cart.mode === 'go' ? `🛤️ 村へ ${ride}` : '🛤️ もどり中');
+    }
+  }
 
   // かまどへ燃料
   let furnPend = 0;
@@ -2033,7 +2174,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
 
   function jobSlots() {
     const slots = [];
-    for (const k of JOBS) for (const p of pads) if (p.kind === k) for (let i = 0; i < padLevel(p); i++) slots.push({ kind: k, pad: p, i });
+    for (const k of JOBS) for (const p of pads) if (p.kind === k) for (let i = 0; i < padLevel(p) + (k === 'ironmine' && padLevel(p) && cartLv() >= 3 ? 1 : 0); i++) slots.push({ kind: k, pad: p, i });
     return slots;
   }
   function assignJobs() {
@@ -2589,11 +2730,15 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const k = o.job.kind;
     if (JOB_RES[k]) {
       const type = JOB_RES[k], far = !o.job.pad.inner;
+      // トロッコが直っていれば、採鉄所の仲間は鉄を積み場に降ろす
+      const viaCart = k === 'ironmine' && cartLv() > 0;
       if (o.task === 'return') {
-        if (go(o, PILE[type].x, PILE[type].z + 1.3, far ? (k === 'ironmine' ? 4.4 : 5.2) : 3.6, dt, 0.3)) { o.task = 'drop'; o.t = 0; }
+        const ok = viaCart ? go(o, CART_DROP.x, CART_DROP.z, 3.6, dt, 0.5) : go(o, PILE[type].x, PILE[type].z + 1.3, far ? (k === 'ironmine' ? 4.4 : 5.2) : 3.6, dt, 0.3);
+        if (ok) { o.task = 'drop'; o.t = 0; }
       } else if (o.task === 'drop') {
-        o.t -= dt; faceTo(o, PILE[type].x, PILE[type].z, dt);
-        if (o.t <= 0) { const it = o.carrier.take(() => true); if (it) { toPile(it); o.t = 0.12; } else o.task = ''; }
+        o.t -= dt;
+        if (viaCart) { const r = railAt(CART_DOCK); faceTo(o, r.x, r.z, dt); } else faceTo(o, PILE[type].x, PILE[type].z, dt);
+        if (o.t <= 0) { const it = o.carrier.take(() => true); if (it) { (viaCart ? toCart : toPile)(it); o.t = 0.12; } else o.task = ''; }
       } else {
         let n = o.node;
         if (!n || n.amt <= 0) {
@@ -3045,11 +3190,12 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
 
   // 荷降ろしは資材置き場の近くでだけできる（地面には置かない）
   function dropAll() {
-    if (!player.carrier.n || player.dump || !nearPileArea(player.x, player.z)) return;
-    player.dump = 'pile';
+    if (!player.carrier.n || player.dump) return;
+    if (nearPileArea(player.x, player.z)) { player.dump = 'pile'; say('📦 資材置き場に降ろした', 2.2); }
+    else if (nearCart(player.x, player.z)) { player.dump = 'cart'; say('🛤️ トロッコに積んだ。村の資材置き場へ運ぶよ', 2.6); }
+    else return;
     player.noPick = true;
     snd.play('drop');
-    say('📦 資材置き場に降ろした', 2.2);
   }
 
   function collapse(why) {
@@ -3255,9 +3401,10 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         if (!pileNear) player.noPick = false;
         if (player.dump) {
           // 「降ろす」: 資材置き場へだけ置く。途中で置き場から離れたら、残りは背負ったまま
-          const it = nearPileArea(player.x, player.z) ? player.carrier.take(() => true) : null;
+          const toC = player.dump === 'cart';
+          const it = (toC ? nearCart(player.x, player.z) : nearPileArea(player.x, player.z)) ? player.carrier.take(() => true) : null;
           if (!it) player.dump = null;
-          else toPile(it);
+          else (toC ? toCart : toPile)(it);
           d1 = !!it;
         } else if (pad) d1 = payPad(pad, player.carrier);
         else if (Math.hypot(player.x, player.z) < 3.2) d1 = feedFurnace(player.carrier, true);
@@ -3295,6 +3442,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     jobT -= dt;
     if (jobT <= 0) { jobT = 1; assignJobs(); }
     for (const o of people) updPerson(o, dt);
+    updCart(dt);
     updSnowmen(dt);
 
     // ---- オオカミ ----
@@ -3570,6 +3718,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     });
     g.setLineDash([]);
     if (anyPass()) { g.fillStyle = '#9a9ea8'; for (const f of ROCKFIELDS) { g.beginPath(); g.arc(X(f.x), Z(f.z), 9 * k, 0, TAU); g.fill(); } }
+    if (cartLv()) { g.strokeStyle = '#8a6a4a'; g.lineWidth = Math.max(1.5, 1.2 * k); g.beginPath(); RAIL.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.stroke(); }
     if (S.found.lake) { g.fillStyle = '#9fd4ea'; g.beginPath(); g.arc(X(AREAS.lake.x), Z(AREAS.lake.z), LAKE_R * k, 0, TAU); g.fill(); }
     if (lit()) { g.fillStyle = 'rgba(255,150,60,.55)'; g.beginPath(); g.arc(X(0), Z(0), heat.cur * k, 0, TAU); g.fill(); }
     g.font = `${Math.round(px * 0.09)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -3725,7 +3874,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     ui.warmth = Math.max(0, Math.round(player.warmth)); ui.hp = Math.ceil(player.hp); ui.hpMax = HP_MAX;
     ui.bag = player.carrier.n; ui.cap = player.carrier.cap;
     { const c = {}; for (const it of player.carrier.items) c[it.type] = (c[it.type] || 0) + 1; let ch = Object.keys(c).length !== Object.keys(ui.carry || {}).length; if (!ch) for (const k in c) if (ui.carry[k] !== c[k]) { ch = true; break; } if (ch) ui.carry = c; }
-    ui.canUnload = player.carrier.n > 0 && !player.dump && !!nearPileArea(player.x, player.z);
+    ui.canUnload = player.carrier.n > 0 && !player.dump && (!!nearPileArea(player.x, player.z) || nearCart(player.x, player.z));
     ui.pop = S.pop; ui.beds = beds();
     ui.quest = q ? q.t : `${S.day}日目を生きのびよう（最高 ${S.best}日）`;
     const pr = q?.prog?.();
