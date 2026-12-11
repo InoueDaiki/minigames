@@ -1583,7 +1583,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   function padActive(p) {
     if (!p.gate(S)) return false;
     const c = padCost(p);
-    return !!c && !(c.flv && flv() < c.flv);
+    // まだ解放されていない資源が要る段階は出さない（例: 第3章でかまど Lv13 の黒曜石）
+    return !!c && !(c.flv && flv() < c.flv) && !TYPES.some((t) => c[t] && chOf(S.q) < UNLOCK[t]);
   }
   function padPos(p) {
     // 建った後の強化マスは建物の手前
@@ -2431,12 +2432,13 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       const d = Math.hypot(player.x - o.x, player.z - o.z);
       o.label.pos.set(o.x, 1.4, o.z); o.label.show = true;
       // 団体を迎える課題の間は、その人数ぶんの寝床をとっておく（通りすがりの生存者で埋まらないように）
-      const fb = freeBeds() - (o.caravan ? 0 : groupReserve()) > 0;
+      // 課題で迎える団体は、寝床が足りなくても詰め合って受け入れる（課題が進められなくならないように）
+      const fb = o.caravan ? true : freeBeds() - groupReserve() > 0;
       o.label.set(fb ? '🥶 たすけて！' : '🛏️ 寝床が足りない');
       if (d < 2.3 && fb) {
-        // キャラバンは寝床のあるだけ、みんなでついてくる
+        // 団体はみんなでついてくる
         const group = o.caravan && !GROUPS[o.caravan].spread ? people.filter((q) => q.caravan === o.caravan && q.state === 'wild') : [o];
-        for (const q of group.slice(0, Math.max(1, freeBeds()))) {
+        for (const q of o.caravan ? group : group.slice(0, Math.max(1, freeBeds()))) {
           q.state = 'follow'; setLying(q.p, false); q.label.kill(); q.label = null;
           scene.remove(q.mound); q.mound = null;
           burst(q.x, q.z, 0xffffff, 10);
