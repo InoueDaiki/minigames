@@ -1875,6 +1875,10 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     }
   }
   const freeBeds = () => beds() - S.pop - people.filter((o) => o.state === 'follow').length;
+  const groupReserve = () => {
+    const g = QUESTS[S.q]?.grp;
+    return g ? Math.max(0, S[g] - people.filter((o) => o.state === 'follow' && o.caravan === g).length) : 0;
+  };
 
   function jobSlots() {
     const slots = [];
@@ -1898,7 +1902,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (o.state === 'wild') {
       const d = Math.hypot(player.x - o.x, player.z - o.z);
       o.label.pos.set(o.x, 1.4, o.z); o.label.show = true;
-      const fb = freeBeds() > 0;
+      // 団体を迎える課題の間は、その人数ぶんの寝床をとっておく（通りすがりの生存者で埋まらないように）
+      const fb = freeBeds() - (o.caravan ? 0 : groupReserve()) > 0;
       o.label.set(fb ? '🥶 たすけて！' : '🛏️ 寝床が足りない');
       if (d < 2.3 && fb) {
         // キャラバンは寝床のあるだけ、みんなでついてくる
@@ -1910,7 +1915,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         }
         const gn = o.caravan && (GROUPS[o.caravan].name || { caravan: 'キャラバンの人', wreck: '難破船の人', travel: '旅の人' }[o.caravan]);
         say(o.caravan ? `🙌 ${gn}${GROUPS[o.caravan].spread ? 'を見つけた！' : 'たちを見つけた！'}村まで連れて帰ろう` : '🙌 生存者を見つけた！かまどまで連れて帰ろう'); snd.play('found');
-      } else if (d < 2.3 && !o.warned) { o.warned = true; say('🛏️ 寝床が足りない…テントを建てよう'); }
+      } else if (d < 2.3 && !o.warned) { o.warned = true; say(freeBeds() > 0 ? '🛏️ 空いた寝床は、助けを待つ人たちのためにとってある' : '🛏️ 寝床が足りない…テントを建てよう'); }
       else if (d > 4) o.warned = false;
     } else if (o.state === 'follow') {
       const d = Math.hypot(player.x - o.x, player.z - o.z);
