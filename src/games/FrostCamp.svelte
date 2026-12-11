@@ -16,14 +16,8 @@
   let hasSave = $state(false);
   let resetArm = $state(false);
   let joyUI = $state(null); // { ox, oy, kx, ky }
-  let muted = $state(false);
 
-  const make = () => { engine = createGame({ canvas, root, labelsEl, ui, map: () => mapEl }); window.__frost = engine; muted = engine.audio.muted; };
-  function toggleMute(e) {
-    e?.stopPropagation();
-    muted = !muted; engine.audio.setMuted(muted);
-    if (!muted) { engine.audio.unlock(); engine.audio.play('tap'); }
-  }
+  const make = () => { engine = createGame({ canvas, root, labelsEl, ui, map: () => mapEl }); window.__frost = engine; };
 
   onMount(() => {
     try { hasSave = !!localStorage.getItem(SAVE_KEY); } catch {}
@@ -135,7 +129,6 @@
         <span class="pill">👥<b>{ui.pop}</b>/{ui.beds}</span>
         <span class="pill" class:warmtemp={ui.temp > 0}>🌡️<b>{ui.temp}</b>℃</span>
         {#if ui.area}<span class="pill area">{ui.area}</span>{/if}
-        <button class="btn btn--icon snd" onpointerdown={(e) => e.stopPropagation()} onclick={toggleMute} aria-label={muted ? '音を出す' : 'ミュート'}>{muted ? '🔇' : '🔊'}</button>
       </div>
       <div class="bars">
         <div class="bar fuel" class:out={!ui.lit}>
@@ -180,7 +173,6 @@
   {#if !started}
     <div class="title">
       <a class="btn btn--icon back tl" href="#/" aria-label="一覧へ戻る">←</a>
-      <button class="btn btn--icon snd tr" onclick={toggleMute} aria-label={muted ? '音を出す' : 'ミュート'}>{muted ? '🔇' : '🔊'}</button>
       <div class="logo">
         <div class="flame">🔥</div>
         <h1>極寒キャンプ</h1>
@@ -320,8 +312,7 @@
   }
   .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .row > *, .back { pointer-events: auto; }
-  .back, .snd { width: 40px; min-height: 40px; }
-  .snd { background: rgba(15, 13, 43, .72); color: #fff; font-size: 17px; }
+  .back { width: 40px; min-height: 40px; }
   .pill {
     background: rgba(15, 13, 43, .72); color: #fff; min-height: 34px; padding: 0 11px; gap: 5px;
     white-space: nowrap; font-size: 12px;
@@ -395,7 +386,6 @@
     background: linear-gradient(180deg, rgba(20, 30, 60, .55), rgba(20, 30, 60, .82)); color: #fff; padding: 20px;
     text-align: center;
   }
-  .tr { position: absolute; top: calc(var(--safe-t) + 8px); right: calc(var(--safe-r) + 8px); }
   .tl { position: absolute; top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 8px); }
   .logo h1 { margin: 0; font: 900 40px/1.1 var(--font); letter-spacing: .06em; text-shadow: 0 4px 0 #1a2550, 0 0 24px rgba(255, 140, 60, .6); }
   .logo p { margin: 8px 0 0; color: #cfe0ff; font-weight: 700; }
