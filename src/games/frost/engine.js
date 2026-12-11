@@ -1825,7 +1825,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   function spawnPerson(state, x, z) {
     const p = makePerson(COATS[Math.floor(R() * COATS.length)], [0xeee6d8, 0x6a7a8a, 0xc8a46a, 0x9a4a3a][Math.floor(R() * 4)]);
     scene.add(p.g);
-    const o = { p, g: p.g, x, z, face: R() * TAU, state, job: null, carrier: new Carrier(p.g, 4), t: R() * 2, task: '', tx: x, tz: z, node: null, moving: false, pers: pick(PERS_K), act: null, emo: null, emoT: 0 };
+    const o = { p, g: p.g, x, z, face: R() * TAU, state, job: null, carrier: new Carrier(p.g, 4), t: R() * 2, task: '', tx: x, tz: z, node: null, moving: false, pers: pick(PERS_K), act: null, mate: null };
     if (state === 'wild' || state === 'sleep') setLying(p, true);
     if (state === 'wild') {
       o.label = mkLabel('bubble');
@@ -1911,68 +1911,110 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   // =====================================================================
   // 個性ごとの「やりたいことの重み」
   const PERS = {
-    cozy: { warm: 5, nap: 3, chat: 2, sit: 2, stroll: 1 }, // 寒がり
-    kid: { snowball: 4, chase: 4, snowman: 3, angel: 3, dance: 2, stroll: 1 }, // やんちゃ
-    chatty: { chat: 6, stroll: 2, watch: 1, warm: 1, dance: 1 }, // おしゃべり
-    artist: { snowman: 5, watch: 3, sit: 1, stroll: 1 }, // 職人肌
-    walker: { stroll: 6, watch: 2, sit: 1, chat: 1 }, // 散歩好き
-    sporty: { exercise: 5, chase: 2, snowball: 2, shovel: 2, stroll: 1 }, // 体育会系
-    dreamer: { sit: 4, angel: 3, stroll: 2, nap: 1 }, // 夢見がち
-    tidy: { shovel: 5, watch: 2, chat: 1, warm: 1 }, // きれい好き
+    cozy: { warm: 4, coffee: 4, nap: 2, lap: 2, chat: 1, sit: 1 }, // 寒がり
+    kid: { snowball: 4, sled: 4, snowman: 3, chase: 3, angel: 2, dance: 1 }, // やんちゃ
+    chatty: { chat: 5, coffee: 2, lap: 2, dance: 1, stroll: 1 }, // おしゃべり
+    artist: { guitar: 5, snowman: 3, watch: 2, sit: 1 }, // 職人肌
+    walker: { stroll: 5, watch: 2, sled: 1, sit: 1 }, // 散歩好き
+    sporty: { sled: 3, snowball: 3, exercise: 3, chase: 2, shovel: 1 }, // 体育会系
+    dreamer: { sit: 3, lap: 3, guitar: 2, angel: 2, stroll: 1 }, // 夢見がち
+    tidy: { shovel: 4, coffee: 3, watch: 2, warm: 1 }, // きれい好き
   };
   const PERS_K = Object.keys(PERS);
-  // 夜は暖まる・眠る・星を見る人が増え、寒波の間はみんなかまどに寄る
-  const NIGHT_W = { warm: 2, nap: 3, sit: 1.5, dance: 0.4, exercise: 0.4, snowman: 0.5, snowball: 0.5, chase: 0.5, shovel: 0.5 };
-  const EMO = {
-    warm: ['🔥', '😌', '☕', '🥰'], chat: ['💬', '😆', '🤔', '❗', '👍', '😂', '🎵', '❓'], snowman: ['⛄', '✨', '😊'],
-    dance: ['🎵', '🎶', '💃'], exercise: ['💪', '💦', '🔥'], sit: ['☁️', '😌', '🍵'], sitN: ['⭐', '🌙', '✨'],
-    angel: ['😊', '❄️', '😆'], nap: ['💤'], watch: ['✨', '🤔', '👀', '😮'], shovel: ['❄️', '💦'], stroll: ['🎵', '👀', '😌'],
-    hit: ['😵', '😆', '❗', '🤣'], chase: ['😆', '❗', '🏃'],
-  };
+  // 夜は暖まる・眠る・弾き語り・コーヒーが増え、寒波の間はみんなかまどに寄る
+  const NIGHT_W = { warm: 2, nap: 3, sit: 1.5, guitar: 1.5, coffee: 1.5, lap: 1.5, dance: 0.6, exercise: 0.3, snowman: 0.5, snowball: 0.5, chase: 0.5, shovel: 0.4, sled: 0.5 };
+  const CAP = { guitar: 2, coffee: 3, sled: 4, warm: 5 }; // 同時にやれる人数（warm はかまど Lv を足す）
   const pick = (a) => a[Math.floor(R() * a.length)];
   const isNight = () => S.time > NIGHT_START && S.time < NIGHT_END;
   const idleR = () => Math.max(5, Math.min(heatR(), WORLD_R - 2) - 2);
+  const fwd = (f) => ({ x: Math.sin(f), z: Math.cos(f) });
+  const blocked = (x, z, m = 0.9) => Math.hypot(x, z) > idleR() || colliders.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + m);
   // 暖かい範囲の中で、建物にかぶらない場所（面積に比例して散らばる）
   function freeSpot(r0 = 4, r1 = idleR(), cx = 0, cz = 0) {
     let s = null;
     for (let k = 0; k < 10; k++) {
       const a = R() * TAU, r = Math.sqrt(r0 * r0 + R() * (r1 * r1 - r0 * r0));
       s = { x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r };
-      if (Math.hypot(s.x, s.z) > idleR()) continue;
-      if (!colliders.some((c) => Math.hypot(s.x - c.x, s.z - c.z) < c.r + 0.9)) return s;
+      if (!blocked(s.x, s.z)) return s;
     }
     return s;
   }
-  function emote(o, s, dur = 2.2) {
-    if (!o.emo) o.emo = mkLabel('emo');
-    o.emo.set(s); o.emoT = dur;
+
+  // ---- 小道具 ----
+  const GUITAR = merged([
+    part(Box(0.36, 0.34, 0.1), 0xc8783a, [0, -0.12, 0]), part(Box(0.27, 0.24, 0.1), 0xc8783a, [0, 0.15, 0]),
+    part(Box(0.1, 0.1, 0.02), DARK, [0, 0.04, 0.055]), part(Box(0.07, 0.56, 0.05), DARK, [0, 0.55, 0]),
+    part(Box(0.11, 0.15, 0.05), DARK, [0, 0.9, 0]),
+  ]);
+  const MUG = merged([part(Cyl(0.075, 0.065, 0.15, 8), 0xd8483c, [0, 0, 0]), part(Cyl(0.06, 0.06, 0.01, 8), 0x5a3820, [0, 0.07, 0])]);
+  const KETTLE = merged([
+    ...[0, 1, 2, 3, 4, 5].map((i) => part(Ico(0.11), STONE, [Math.cos(i * 1.05) * 0.26, 0.06, Math.sin(i * 1.05) * 0.26])),
+    part(Cone(0.13, 0.28, 6), 0xff8a2a, [0, 0.16, 0]),
+    part(Box(0.5, 0.04, 0.06), DARK, [0, 0.3, 0]),
+    part(Cyl(0.15, 0.19, 0.24, 8), 0x4a5060, [0, 0.44, 0]), part(Cyl(0.06, 0.08, 0.06, 8), 0x2e323c, [0, 0.59, 0]),
+    part(Box(0.05, 0.05, 0.2), 0x4a5060, [0, 0.48, 0.2], [0.6, 0, 0]),
+  ]);
+  const SLED = merged([
+    part(Box(0.6, 0.07, 1.05), 0xb0462e, [0, 0.2, 0]),
+    part(Box(0.06, 0.06, 1.2), DARK, [-0.25, 0.05, 0]), part(Box(0.06, 0.06, 1.2), DARK, [0.25, 0.05, 0]),
+    part(Box(0.05, 0.16, 0.05), DARK, [-0.25, 0.12, 0.3]), part(Box(0.05, 0.16, 0.05), DARK, [0.25, 0.12, 0.3]),
+    part(Box(0.05, 0.16, 0.05), DARK, [-0.25, 0.12, -0.3]), part(Box(0.05, 0.16, 0.05), DARK, [0.25, 0.12, -0.3]),
+    part(Box(0.6, 0.07, 0.28), 0xb0462e, [0, 0.3, 0.6], [-0.9, 0, 0]),
+  ]);
+  function addProp(a, geo, par = scene) {
+    const m = meshOf(geo); par.add(m);
+    (a.props ||= []).push(m);
+    return m;
   }
+  const puffGeo2 = Ico(0.09);
+  function puffSteam(x, y, z) {
+    const m = new THREE.Mesh(puffGeo2, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false }));
+    const dx = (R() - 0.5) * 0.3, dz = (R() - 0.5) * 0.3;
+    m.position.set(x, y, z); scene.add(m);
+    tween(1.6, (k) => { m.position.set(x + dx * k, y + k * 1.1, z + dz * k); m.scale.setScalar(1 + k * 1.5); m.material.opacity = 0.6 * (1 - k); },
+      () => { scene.remove(m); m.material.dispose(); });
+  }
+
   function resetPose(p) {
     p.inner.rotation.set(0, 0, 0); p.inner.position.set(0, 0, 0);
     p.armL.rotation.z = p.armR.rotation.z = p.legL.rotation.z = p.legR.rotation.z = 0;
     p.legL.rotation.x = p.legR.rotation.x = 0; p.swing = 0;
   }
+  const PAIR = ['chat', 'chase', 'lap'];
   function endIdle(o) {
     const a = o.act;
     if (!a) return;
     o.act = null; o.t = 0.5 + R() * 2;
     resetPose(o.p);
-    if (o.emo) { o.emo.kill(); o.emo = null; }
+    for (const m of a.props || []) m.parent?.remove(m);
     // いっしょに遊んでいた相手も切り上げる
     const w = a.with;
-    if (w && (a.k === 'chat' || a.k === 'chase') && w.act && w.act.with === o) { endIdle(w); }
+    if (w && PAIR.includes(a.k) && w.act && w.act.with === o) endIdle(w);
   }
   // 相手を探す（暇で、手のはなせる人）
-  const FREE = ['stroll', 'sit', 'watch', 'warm', 'shovel', 'dance'];
+  const FREE = ['stroll', 'sit', 'watch', 'warm', 'shovel', 'dance', 'exercise'];
+  const freeNow = (q) => q.state === 'idle' && !q.job && (!q.act || FREE.includes(q.act.k));
   function partner(o, maxD = 16, pred = () => true) {
     let best = null, bd = maxD;
     for (const q of people) {
-      if (q === o || q.state !== 'idle' || q.job || (q.act && !FREE.includes(q.act.k)) || !pred(q)) continue;
+      if (q === o || !freeNow(q) || !pred(q)) continue;
       const d = Math.hypot(q.x - o.x, q.z - o.z);
       if (d < bd) { bd = d; best = q; }
     }
     return best;
   }
+  // 近くで弾き語り・コーヒーをしている人（まだ輪に入れる）
+  function hostNear(o, k, maxD, maxG, ready = () => true) {
+    let best = null, bd = maxD;
+    for (const h of people) {
+      const a = h.act;
+      if (!a || a.k !== k || a.ph !== 'do' || !ready(a) || h.state !== 'idle') continue;
+      const d = Math.hypot(h.x - o.x, h.z - o.z);
+      if (d < bd && people.filter((q) => q.act?.host === h).length < maxG) { bd = d; best = h; }
+    }
+    return best;
+  }
+
   const snowmen = [];
   const SNOWMAN = merged([
     part(Ico(0.46), SNOW, [0, 0.4, 0]), part(Ico(0.34), SNOW, [0, 0.98, 0]), part(Ico(0.25), SNOW, [0, 1.44, 0]),
@@ -2011,24 +2053,38 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       scene.remove(m);
       burst(t.x, t.z, 0xffffff, 5, 1.1);
       if (t.state !== 'idle') return;
-      emote(t, pick(EMO.hit), 1.6);
+      tween(0.3, (k) => { t.p.inner.position.y = Math.sin(k * Math.PI) * 0.2; }); // 当たってぴょん
       // 当てられたら、やり返すこともある
       if ((!t.act || FREE.includes(t.act.k)) && R() < (t.pers === 'kid' || t.pers === 'sporty' ? 0.8 : 0.35)) {
         endIdle(t); t.act = { k: 'snowball', ph: 'do', t: 4 + R() * 2, n: 1 + Math.floor(R() * 3), with: o, cd: 0.6 };
       }
     }, 0.9);
   }
+  // そりの道: まっすぐ滑れる場所と向き
+  function sledRun() {
+    for (let k = 0; k < 14; k++) {
+      const s = freeSpot(), f = R() * TAU, d = fwd(f);
+      let ok = true;
+      for (let i = 0; i <= 12 && ok; i += 1.5) ok = !blocked(s.x + d.x * i, s.z + d.z * i, 1.1);
+      if (ok) return { s, f };
+    }
+    return null;
+  }
 
   function startIdle(o) {
-    const w = PERS[o.pers], night = isNight(), warmers = people.filter((q) => q.act?.k === 'warm').length;
+    const w = PERS[o.pers], night = isNight(), cnt = (k) => people.filter((q) => q.act?.k === k).length;
     const opts = [];
     for (const k in w) {
       let v = w[k] * (night ? NIGHT_W[k] ?? 1 : 1);
-      if (blizz) v *= k === 'warm' ? 6 : k === 'chat' || k === 'nap' ? 1 : 0.2;
-      if (k === 'warm' && warmers >= 5 + flv()) v = 0;
+      if (blizz) v *= k === 'warm' ? 6 : k === 'coffee' || k === 'nap' || k === 'lap' ? 1 : 0.2;
+      if (CAP[k] && cnt(k) >= CAP[k] + (k === 'warm' ? flv() : 0)) v = 0;
       if (o.lastK === k && k !== 'stroll') v *= 0.4; // 同じことばかりは続けない
       if (v > 0) opts.push([k, v]);
     }
+    // 近くで弾き語りやコーヒーをしていたら、輪に入りたくなる
+    const gh = hostNear(o, 'guitar', 16, 5), ch = hostNear(o, 'coffee', 12, 2, (a) => a.sub === 'drink');
+    if (gh && !blizz) opts.push(['listen', 4]);
+    if (ch) opts.push(['cafe', o.pers === 'cozy' || o.pers === 'chatty' || o.pers === 'tidy' ? 6 : 3]);
     let r = R() * opts.reduce((n, [, v]) => n + v, 0), k = 'stroll';
     for (const [kk, v] of opts) if ((r -= v) <= 0) { k = kk; break; }
     o.lastK = k;
@@ -2038,6 +2094,13 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       case 'warm': {
         const a = R() * TAU, r = 2.8 + R() * 0.8;
         return A({ tx: Math.cos(a) * r, tz: Math.sin(a) * r, dur: 10 + R() * 14 });
+      }
+      case 'listen': case 'cafe': {
+        const h = k === 'listen' ? gh : ch, c = k === 'listen' ? h : h.act.st, a = R() * TAU, rr = k === 'listen' ? 1.8 + R() * 1.2 : 1.1 + R() * 0.3;
+        const tx = c.x + Math.cos(a) * rr, tz = c.z + Math.sin(a) * rr;
+        if (blocked(tx, tz, 0.5)) break;
+        // 弾き語りは、座って聴く人と踊りだす人がいる
+        return A({ host: h, hostAct: h.act, tx, tz, fx: c.x, fz: c.z, dance: k === 'listen' && (o.pers === 'kid' || o.pers === 'chatty' || R() < 0.25), dur: 25 + R() * 30 });
       }
       case 'chat': case 'chase': {
         const q = partner(o, k === 'chase' ? 12 : 18, (q) => k !== 'chase' || q.pers === 'kid' || q.pers === 'sporty' || R() < 0.3);
@@ -2051,14 +2114,32 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         } else {
           A({ with: q, ph: 'do', it: true, dur: 12 + R() * 8 });
           q.act = { k, ph: 'do', t: o.act.dur, walk: 0, with: o, it: false, dur: o.act.dur };
-          emote(o, '😆'); emote(q, '❗');
         }
+        return;
+      }
+      case 'lap': {
+        // 膝枕: 恋人（いなければ、相手のいない人と仲良くなる）
+        let q = o.mate;
+        if (q && (!people.includes(q) || !freeNow(q))) break;
+        if (!q) { q = partner(o, 20, (q) => !q.mate); if (!q) break; o.mate = q; q.mate = o; }
+        endIdle(q);
+        const f = R() * TAU, lap = { x: spot.x + fwd(f).x * 0.32, z: spot.z + fwd(f).z * 0.32 }, g = f + (R() < 0.5 ? 1 : -1) * Math.PI / 2;
+        const L = { x: lap.x + fwd(g).x * 1.23, z: lap.z + fwd(g).z * 1.23 };
+        if (blocked(L.x, L.z, 0.6)) break;
+        const dur = 20 + R() * 15;
+        A({ with: q, role: 'sit', tx: spot.x, tz: spot.z, f, dur });
+        q.act = { k, ph: 'go', t: 0, walk: 0, with: o, role: 'lie', tx: L.x, tz: L.z, f: g, dur };
         return;
       }
       case 'snowball': {
         const q = partner(o, 12);
         if (!q) break;
         return A({ with: q, ph: 'do', n: 2 + Math.floor(R() * 3), cd: 0.3, dur: 12 });
+      }
+      case 'sled': {
+        const run = sledRun();
+        if (!run) break;
+        return A({ tx: run.s.x, tz: run.s.z, sx: run.s.x, sz: run.s.z, f: run.f, runs: 2 + Math.floor(R() * 2), dur: 60 });
       }
       case 'watch': {
         const bs = pads.filter((p) => padLevel(p) > 0 && KIND[p.kind].r && p.kind !== 'up' && Math.hypot(p.x, p.z) < idleR() - 1);
@@ -2076,51 +2157,94 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       }
       case 'stroll':
         return A({ tx: spot.x, tz: spot.z, legs: 2 + Math.floor(R() * 3), dur: 1 + R() * 3 });
-      default: // その場でやること（雪だるま・踊り・体操・座る・寝転ぶ・雪かき）
-        return A({ tx: spot.x, tz: spot.z, dur: { snowman: 9, dance: 8, exercise: 10, sit: 14, angel: 9, shovel: 10 }[k] * (0.8 + R() * 0.6) });
+      default: // その場でやること（雪だるま・弾き語り・コーヒー・踊り・体操・座る・寝転ぶ・雪かき）
+        return A({ tx: spot.x, tz: spot.z, dur: { snowman: 9, guitar: 35, coffee: 30, dance: 8, exercise: 10, sit: 14, angel: 9, shovel: 10 }[k] * (0.8 + R() * 0.6) });
     }
     // 相手や場所が見つからなければ散歩
     o.lastK = 'stroll';
     o.act = { k: 'stroll', ph: 'go', t: 0, walk: 0, tx: spot.x, tz: spot.z, legs: 2, dur: 1 + R() * 2 };
   }
 
+  // 着いたときの支度
+  function arrive(o, a) {
+    const f = fwd(o.face);
+    if (a.k === 'snowman') a.sm = addSnowman(o.x + f.x * 0.9, o.z + f.z * 0.9, o.face + Math.PI);
+    else if (a.k === 'guitar') { const g = addProp(a, GUITAR, o.p.inner); g.position.set(0.05, 0.82, 0.27); g.rotation.z = 1.1; }
+    else if (a.k === 'coffee') {
+      const st = addProp(a, KETTLE); st.position.set(o.x + f.x * 0.85, 0, o.z + f.z * 0.85);
+      a.st = { x: st.position.x, z: st.position.z }; a.sub = 'brew'; a.c = 4;
+    } else if (a.k === 'sled') {
+      a.sled = addProp(a, SLED); a.sub = 'push'; a.c = 0; a.v = 0; o.face = a.f;
+    }
+    if (a.k === 'cafe') addMug(o, a);
+  }
+  function addMug(o, a) { const m = addProp(a, MUG, o.p.armR); m.position.set(0, -0.5, 0.1); }
+
   function updIdle(o, dt) {
     if (!o.act) { o.t -= dt; o.moving = false; if (o.t <= 0) startIdle(o); return; }
     const a = o.act, p = o.p, w = a.with;
-    // 二人でやること（おしゃべり・鬼ごっこ）は、相手が抜けたら終わり。雪合戦は相手がその場にいればよい
+    // 二人でやること（おしゃべり・鬼ごっこ・膝枕）は、相手が抜けたら終わり。雪合戦は相手がその場にいればよい
     if (w && (w.state !== 'idle' || (a.k !== 'snowball' && (!w.act || w.act.with !== o)))) { endIdle(o); return; }
+    // 輪に入っている人は、主がやめたら散る
+    if (a.host && (a.host.state !== 'idle' || a.host.act !== a.hostAct)) { endIdle(o); return; }
     if (a.ph === 'go') {
       a.walk += dt;
-      const sp = a.k === 'stroll' || a.k === 'nap' ? 1.5 : a.k === 'warm' ? 1.8 : 2.4;
-      if (moveTo(o, a.tx, a.tz, sp, dt, 0.3)) { a.ph = 'do'; a.t = a.dur; if (a.k === 'snowman') a.sm = addSnowman(o.x + Math.sin(o.face) * 0.9, o.z + Math.cos(o.face) * 0.9, o.face + Math.PI); }
+      const sp = a.k === 'stroll' || a.k === 'nap' ? 1.5 : a.k === 'warm' || a.k === 'lap' ? 1.8 : 2.4;
+      if (moveTo(o, a.tx, a.tz, sp, dt, 0.3)) { a.ph = 'do'; a.t = a.dur; arrive(o, a); }
       else if (a.walk > 18) endIdle(o); // 引っかかったらあきらめる
       return;
     }
     o.moving = false;
-    a.t -= dt; a.e = (a.e ?? 1 + R() * 2) - dt;
-    const emo = (list, every = 3 + R() * 4) => { if (a.e <= 0) { a.e = every; emote(o, pick(list)); } };
+    a.t -= dt;
     switch (a.k) {
       case 'stroll':
         o.face += Math.sin(performance.now() * 0.001 + p.phase) * dt * 0.6; // きょろきょろ
-        if (R() < dt * 0.05) emote(o, pick(EMO.stroll));
         if (a.t <= 0) {
           if (--a.legs <= 0) return endIdle(o);
           const s = freeSpot(2, 10, o.x, o.z);
           a.tx = s.x; a.tz = s.z; a.ph = 'go'; a.walk = 0; a.dur = 1 + R() * 3;
         }
         return;
-      case 'warm': faceTo(o, 0, 0, dt); emo(EMO.warm, 5 + R() * 6); break;
-      case 'watch': faceTo(o, a.fx, a.fz, dt); emo(EMO.watch, 4 + R() * 4); break;
-      case 'chat':
-        faceTo(o, w.x, w.z, dt);
-        // 交代でしゃべる
-        if (a.e <= 0) { a.e = 2.5 + R() * 2.5; if (!w.emo || w.emoT < 0.5) emote(o, pick(EMO.chat), 1.8); }
+      case 'warm': faceTo(o, 0, 0, dt); break;
+      case 'watch': case 'listen': case 'cafe': faceTo(o, a.fx, a.fz, dt); break;
+      case 'chat': faceTo(o, w.x, w.z, dt); break;
+      case 'lap':
+        o.face = angLerp(o.face, a.f, Math.min(1, dt * 8));
+        if (a.role === 'lie') { const s = w.act; a.down = s.ph === 'do'; if (!a.down) a.t = Math.max(a.t, 1); } // 相手が座ってから横になる
         break;
       case 'snowman': {
         const s = a.sm;
         if (s && s.k < 1) { s.k = Math.min(1, 0.05 + (1 - a.t / a.dur) * 1.6); faceTo(o, s.m.position.x, s.m.position.z, dt); if (p.swing <= 0 && R() < dt * 2.5) p.swing = 0.28; }
-        else if (s && !a.done) { a.done = true; emote(o, pick(EMO.snowman), 2.5); burst(s.m.position.x, s.m.position.z, 0xffffff, 6, 1); }
+        else if (s && !a.done) { a.done = true; burst(s.m.position.x, s.m.position.z, 0xffffff, 6, 1); }
         break;
+      }
+      case 'coffee':
+        faceTo(o, a.st.x, a.st.z, dt);
+        if ((a.puff = (a.puff || 0) - dt) <= 0) { a.puff = 0.5 + R() * 0.4; puffSteam(a.st.x, 0.65, a.st.z); }
+        if (a.sub === 'brew' && (a.c -= dt) <= 0) { a.sub = 'drink'; addMug(o, a); }
+        break;
+      case 'sled': {
+        const d = fwd(a.f);
+        if (a.sub === 'push') {
+          // 助走してから飛び乗る
+          o.face = a.f; a.v = Math.min(4.5, a.v + dt * 6); a.c += a.v * dt;
+          o.x += d.x * a.v * dt; o.z += d.z * a.v * dt; o.moving = true;
+          a.sled.position.set(o.x + d.x * 1.0, 0, o.z + d.z * 1.0); a.sled.rotation.y = a.f;
+          if (a.c > 2.2) { a.sub = 'glide'; a.v = 6.5; o.x += d.x * 1.0; o.z += d.z * 1.0; }
+        } else if (a.sub === 'glide') {
+          a.v = Math.max(0, a.v - dt * 2.2);
+          o.x += d.x * a.v * dt; o.z += d.z * a.v * dt; pushOut(o, 0.35);
+          a.sled.position.set(o.x, 0, o.z);
+          if ((a.sp = (a.sp || 0) - dt) <= 0 && a.v > 1) { a.sp = 0.12; burst(o.x - d.x * 0.6, o.z - d.z * 0.6, 0xffffff, 2, 0.15); }
+          if (a.v <= 0) { a.sub = 'back'; a.c = 0.6; }
+        } else {
+          // そりを引いて、スタート地点へもどる
+          if (a.c > 0) { a.c -= dt; break; }
+          const there = moveTo(o, a.sx, a.sz, 2.2, dt, 0.3), b = fwd(o.face);
+          a.sled.position.set(o.x - b.x * 1.3, 0, o.z - b.z * 1.3); a.sled.rotation.y = o.face;
+          if (there) { if (--a.runs <= 0) return endIdle(o); a.sub = 'push'; a.c = 0; a.v = 0; o.face = a.f; }
+        }
+        return;
       }
       case 'shovel':
         if (p.swing <= 0 && (a.c = (a.c || 0) - dt) <= 0) {
@@ -2128,7 +2252,6 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
           burst(o.x + Math.sin(o.face) * 0.9, o.z + Math.cos(o.face) * 0.9, 0xffffff, 3, 0.3);
           if (R() < 0.3) o.face += (R() - 0.5) * 1.5;
         }
-        if (R() < dt * 0.1) emote(o, pick(EMO.shovel));
         break;
       case 'snowball': {
         faceTo(o, w.x, w.z, dt);
@@ -2146,7 +2269,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         const d = Math.hypot(w.x - o.x, w.z - o.z) || 1;
         if (a.it) {
           moveTo(o, w.x, w.z, 3.9, dt, 0);
-          if (d < 0.8 && !(a.cool > 0)) { a.it = false; w.act.it = true; w.act.cool = 1.2; emote(w, '😆', 1.4); emote(o, '❗', 1.4); }
+          if (d < 0.8 && !(a.cool > 0)) { a.it = false; w.act.it = true; w.act.cool = 1.2; }
         } else {
           let tx = o.x + ((o.x - w.x) / d) * 3, tz = o.z + ((o.z - w.z) / d) * 3;
           const r = Math.hypot(tx, tz), R0 = idleR();
@@ -2157,13 +2280,15 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         if (a.t <= 0) return endIdle(o);
         return;
       }
-      case 'nap': emo(EMO.nap, 3 + R() * 2); break;
-      case 'sit': emo(isNight() ? EMO.sitN : EMO.sit, 5 + R() * 5); break;
-      default: emo(EMO[a.k] || EMO.stroll); break;
     }
     if (a.t <= 0) endIdle(o);
   }
   // その場の格好（animPerson のあとで上書きする）
+  const sitPose = (p, y = -0.42) => {
+    p.inner.position.y = y; p.legL.rotation.x = p.legR.rotation.x = -Math.PI / 2;
+    p.armL.rotation.x = p.armR.rotation.x = -0.6;
+  };
+  const liePose = (p, tilt = 0) => { p.inner.rotation.x = -Math.PI / 2 + tilt; p.inner.position.y = 0.2 + tilt; p.inner.position.z = 0.15; };
   function poseIdle(o) {
     const a = o.act, p = o.p;
     if (!a || a.ph !== 'do') return;
@@ -2173,11 +2298,35 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         const k = Math.sin(t * 6) * 0.12;
         p.armL.rotation.x = -1.25 + k; p.armR.rotation.x = -1.25 - k; break; // 手をかざす
       }
-      case 'chat': p.armR.rotation.x = -0.5 - Math.max(0, Math.sin(t * 3)) * 0.6; break;
-      case 'dance':
-        o.face += 0.05; p.inner.position.y = Math.abs(Math.sin(t * 7)) * 0.25;
-        p.armL.rotation.x = -2.6 + Math.sin(t * 7) * 0.5; p.armR.rotation.x = -2.6 - Math.sin(t * 7) * 0.5;
-        p.legL.rotation.x = Math.sin(t * 7) * 0.4; p.legR.rotation.x = -Math.sin(t * 7) * 0.4; break;
+      case 'chat': // 身ぶり手ぶり、ときどきうなずく
+        p.armR.rotation.x = -0.5 - Math.max(0, Math.sin(t * 3)) * 0.6;
+        p.inner.rotation.x = Math.max(0, Math.sin(t * 1.7)) * 0.12; break;
+      case 'guitar': // 座ってかき鳴らす
+        sitPose(p);
+        p.armL.rotation.x = -1.35; p.armL.rotation.z = -0.35;
+        p.armR.rotation.x = -0.75 + Math.sin(t * 14) * 0.22; p.armR.rotation.z = 0.25;
+        p.inner.rotation.z = Math.sin(t * 2.2) * 0.06; break;
+      case 'listen':
+        if (a.dance) { dance(o, p, t); break; }
+        sitPose(p); p.inner.rotation.z = Math.sin(t * 2.2) * 0.1; // 体をゆらして聴く
+        if (Math.sin(t * 0.7) > 0.6) { p.armL.rotation.x = p.armR.rotation.x = -1.2; p.armL.rotation.z = -0.25 + Math.abs(Math.sin(t * 9)) * 0.2; p.armR.rotation.z = -p.armL.rotation.z; } // 手拍子
+        else p.armL.rotation.z = p.armR.rotation.z = 0;
+        break;
+      case 'coffee': case 'cafe':
+        if (a.k === 'coffee' && a.sub === 'brew') { p.armR.rotation.x = -1.0 + Math.sin(t * 3) * 0.25; p.inner.rotation.x = 0.25; break; } // 湯をわかす
+        sitPose(p);
+        // ときどきマグを口へ
+        p.armR.rotation.x = Math.sin(t * 0.9) > 0.75 ? -2.3 : -0.9; break;
+      case 'lap':
+        if (a.role === 'sit') { sitPose(p); p.armR.rotation.x = -0.75 + Math.sin(t * 1.6) * 0.12; p.armR.rotation.z = 0.2; p.armL.rotation.x = -0.3; }
+        else if (a.down) { liePose(p, 0.13); p.armL.rotation.z = -0.15; p.armR.rotation.z = 0.15; p.legL.rotation.x = Math.sin(t * 0.8) * 0.15; }
+        break;
+      case 'sled':
+        if (a.sub === 'glide') { sitPose(p, -0.22); p.armL.rotation.x = p.armR.rotation.x = -1.4; } // そりにつかまる
+        else if (a.sub === 'push') { p.armL.rotation.x = p.armR.rotation.x = -1.3; p.inner.rotation.x = 0.3; }
+        else p.armR.rotation.x = 0.4; // ひもを引く
+        break;
+      case 'dance': dance(o, p, t); break;
       case 'exercise': {
         // ジャンピングジャック
         const k = (Math.sin(t * 6) + 1) / 2;
@@ -2185,18 +2334,19 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         p.legL.rotation.z = -k * 0.3; p.legR.rotation.z = k * 0.3;
         p.inner.position.y = Math.abs(Math.cos(t * 6)) * 0.12; break;
       }
-      case 'sit': {
-        p.inner.position.y = -0.42; p.legL.rotation.x = p.legR.rotation.x = -Math.PI / 2;
-        p.armL.rotation.x = p.armR.rotation.x = -0.6;
-        p.inner.rotation.x = isNight() ? -0.35 : 0; break; // 夜は星を見上げる
-      }
+      case 'sit': sitPose(p); p.inner.rotation.x = isNight() ? -0.35 : 0; break; // 夜は星を見上げる
       case 'angel': case 'nap': {
-        p.inner.rotation.x = -Math.PI / 2; p.inner.position.y = 0.2; p.inner.position.z = 0.15;
+        liePose(p);
         const k = a.k === 'angel' ? 0.3 + Math.abs(Math.sin(t * 3)) * 1.2 : 0.15;
         p.armL.rotation.z = -k; p.armR.rotation.z = k;
         p.legL.rotation.z = a.k === 'angel' ? -k * 0.3 : 0; p.legR.rotation.z = -p.legL.rotation.z; break;
       }
     }
+  }
+  function dance(o, p, t) {
+    o.face += 0.05; p.inner.position.y = Math.abs(Math.sin(t * 7)) * 0.25;
+    p.armL.rotation.x = -2.6 + Math.sin(t * 7) * 0.5; p.armR.rotation.x = -2.6 - Math.sin(t * 7) * 0.5;
+    p.legL.rotation.x = Math.sin(t * 7) * 0.4; p.legR.rotation.x = -Math.sin(t * 7) * 0.4;
   }
 
   function updPerson(o, dt) {
@@ -2249,12 +2399,6 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     p.g.rotation.y = o.face;
     animPerson(p, o.moving, dt);
     if (o.state === 'idle') poseIdle(o);
-    if (o.emo) {
-      o.emoT -= dt;
-      o.emo.pos.set(o.x, o.act && (o.act.k === 'nap' || o.act.k === 'angel') && o.act.ph === 'do' ? 1.0 : 2.3, o.z);
-      o.emo.show = o.emoT > 0 && Math.hypot(o.x - player.x, o.z - player.z) < 30;
-      if (o.emoT < -4) { o.emo.kill(); o.emo = null; }
-    }
     o.carrier.update(dt);
   }
 
