@@ -1838,9 +1838,53 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     return o;
   }
   function initPeople() {
+    // 火が入っている村では、みんな家（テント・長屋・館）で寝ていた想定で、順に出てくる
+    const hs = S.everLit ? homes() : [];
     for (let i = 0; i < S.pop; i++) {
       const a = (i / Math.max(2, S.pop)) * TAU + 0.6, r = 3 + (i % 3) * 0.8;
-      spawnPerson(S.everLit ? 'idle' : 'sleep', Math.cos(a) * r, Math.sin(a) * r);
+      const o = spawnPerson(S.everLit ? 'idle' : 'sleep', Math.cos(a) * r, Math.sin(a) * r);
+      if (hs.length) {
+        const b = hs[i % hs.length], d = doorAt(b, (R() - 0.5) * 0.3);
+        o.x = d.x; o.z = d.z; o.g.visible = false;
+        o.door = { b, dir: 'wait', t: 0.6 + Math.floor(i / hs.length) * 0.9 + R() * 0.8 };
+      }
+    }
+  }
+  // ---- 家の出入り: 戸口から入って小さくなって消える／戸口から小さく出てきて歩き出す ----
+  const DOOR_Z = { tent: 0.62, lodge: 1.11, manor: 1.31 };
+  // 戸口（建物の中）と、その少し外
+  const doorAt = (b, dx = 0) => ({ x: b.x + dx, z: b.z + (DOOR_Z[b.kind] || KIND[b.kind].r) - 0.25 });
+  const doorOut = (b, dx = 0) => ({ x: b.x + dx, z: b.z + KIND[b.kind].r + 0.5 });
+  function enterDoor(o, b) {
+    const dx = Math.max(-0.25, Math.min(0.25, o.x - b.x));
+    o.door = { b, dir: 'in', t: 0, x0: o.x, z0: o.z, ...(({ x, z }) => ({ x1: x, z1: z }))(doorAt(b, dx)) };
+  }
+  function exitDoor(o, b) {
+    const dx = (R() - 0.5) * 0.3, a = doorAt(b, dx), c = doorOut(b, dx + (R() - 0.5) * 0.6);
+    o.x = a.x; o.z = a.z; o.face = 0;
+    o.door = { b, dir: 'out', t: 0, x0: a.x, z0: a.z, x1: c.x, z1: c.z };
+  }
+  const DOOR_T = 0.7;
+  function updDoor(o, dt) {
+    const d = o.door, g = o.g;
+    if (d.dir === 'wait') {
+      d.t -= dt; o.moving = false;
+      if (d.t <= 0) exitDoor(o, d.b);
+      return;
+    }
+    d.t += dt;
+    const k = Math.min(1, d.t / DOOR_T), e = k * k * (3 - 2 * k);
+    o.x = d.x0 + (d.x1 - d.x0) * e; o.z = d.z0 + (d.z1 - d.z0) * e;
+    o.face = d.dir === 'in' ? Math.PI : 0;
+    o.moving = true;
+    // 入るときは小さくなって沈み、出るときは小さいところから大きく
+    const sc = d.dir === 'in' ? 1 - 0.75 * e : 0.25 + 0.75 * e;
+    g.visible = true; g.scale.setScalar(sc);
+    if (k >= 1) {
+      g.scale.setScalar(1);
+      if (d.dir === 'in') { g.visible = false; o.moving = false; }
+      if (d.dir === 'out') sAt('step', o.x, o.z, 0.3);
+      o.door = null;
     }
   }
   let wildT = 6;
@@ -1995,7 +2039,11 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (!a) return;
     o.act = null; o.t = 0.5 + R() * 2;
     resetPose(o.p);
-    o.g.visible = true; // 家から出てくる
+    // 家から出てくる（入りかけなら引き返す）
+    if (a.inside && a.b) {
+      if (o.door?.dir === 'in') { const d = o.door; o.door = { ...d, dir: 'out', t: DOOR_T * (1 - Math.min(1, d.t / DOOR_T)), x0: d.x1, z0: d.z1, x1: d.x0, z1: d.z0 }; }
+      else if (!o.door) exitDoor(o, a.b);
+    } else o.g.visible = true;
     for (const m of a.props || []) m.parent?.remove(m);
     // いっしょに遊んでいた相手も切り上げる
     const w = a.with;
@@ -2163,8 +2211,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       }
       case 'home': {
         // 戸口（建物の手前）まで歩いて、中に入る
-        const b = pick(homes()), tx = b.x + (R() - 0.5) * 0.6, tz = b.z + KIND[b.kind].r + 0.5;
-        return A({ tx, tz, fx: b.x, fz: b.z, dur: (night ? 50 : 20) + R() * 30 });
+        const b = pick(homes()), { x: tx, z: tz } = doorOut(b, (R() - 0.5) * 0.6);
+        return A({ tx, tz, fx: b.x, fz: b.z, b, dur: (night ? 50 : 20) + R() * 30 });
       }
       case 'nap': {
         const bs = homes();
@@ -2224,7 +2272,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         return;
       case 'warm': faceTo(o, 0, 0, dt); break;
       case 'home':
-        if (o.g.visible) { faceTo(o, a.fx, a.fz, dt); o.g.visible = false; }
+        if (!a.inside) { a.inside = true; enterDoor(o, a.b); }
         // 夜や寒波の間は、なかなか出てこない
         if (a.t <= 0 && (blizz || isNight()) && R() < 0.8) a.t = 10 + R() * 15;
         break;
@@ -2373,6 +2421,12 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
 
   function updPerson(o, dt) {
     const p = o.p;
+    if (o.door) {
+      updDoor(o, dt);
+      p.g.position.set(o.x, 0, o.z); p.g.rotation.y = o.face;
+      animPerson(p, o.moving, dt);
+      return;
+    }
     if (o.state === 'wild') {
       const d = Math.hypot(player.x - o.x, player.z - o.z);
       o.label.pos.set(o.x, 1.4, o.z); o.label.show = true;
