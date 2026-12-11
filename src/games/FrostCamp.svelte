@@ -10,7 +10,7 @@
   const ui = $state({
     toast: '', day: 1, best: 1, night: false, fuel: 0, lit: false, flv: 1, warmth: 100, hp: 5, hpMax: 5,
     bag: 0, cap: 8, canUnload: false, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
-    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0, obsidian: 0, gear: 0, star: 0 }, spring: false, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '', chapter: null,
+    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0, obsidian: 0, gear: 0, star: 0 }, spring: false, sled: false, sledOff: false, riding: false, dogs: 0, meat: 0, hungry: false, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '', chapter: null,
   });
   let started = $state(false);
   let hasSave = $state(false);
@@ -154,6 +154,12 @@
 
     <div class="bottom" class:withmap={ui.ch >= 2}>
       <span class="pill bag">🎒<b>{ui.bag}</b></span>
+      {#if ui.riding}
+        <span class="pill sledpill" class:low={ui.meat <= 5}>🛷🐕×<b>{ui.dogs}</b> 🍖<b>{ui.meat}</b></span>
+      {/if}
+      {#if ui.sled}
+        <button class="btn sledbtn" class:off={ui.sledOff} onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.toggleSled(); }}>🛷 {ui.sledOff ? 'オフ' : 'オン'}</button>
+      {/if}
       {#if ui.canUnload}
         <button class="btn dropbtn" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.dropAll(); }}>降ろす</button>
       {/if}
@@ -362,6 +368,9 @@
   }
   .bottom.withmap { right: calc(var(--safe-r) + 124px); }
   .dropbtn { pointer-events: auto; min-height: 34px; padding: 0 14px; font-size: 13px; background: #fff; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
+  .sledbtn { pointer-events: auto; min-height: 34px; padding: 0 12px; font-size: 13px; background: #ffe7b8; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
+  .sledbtn.off { background: #c9ced8; color: #555a66; }
+  .sledpill.low b:last-child { color: #ff6a5a; animation: flash .6s ease-in-out infinite alternate; }
   .small { font-size: 12px; }
   .stockpill { white-space: normal; flex-wrap: wrap; padding: 4px 11px; line-height: 1.35; max-width: 100%; }
   .area { font-weight: 800; }

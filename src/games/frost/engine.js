@@ -139,9 +139,15 @@ const ironUp = (n) => {
 const UPS = {
   coat: { name: '毛皮のコート', icon: '🧥', cost: (n) => ({ wood: 10 * n, meat: 8 * n, ...ironUp(n) }) },
   axe: { name: '鋼の斧', icon: '🪓', cost: (n) => ({ wood: 10 * n, coal: 8 * n, ...ironUp(n) }) },
-  boots: { name: 'スノーブーツ', icon: '🥾', cost: (n) => ({ coal: 6 * n, meat: 6 * n, ...ironUp(n) }) },
+  boots: { name: 'スノーブーツ', icon: '🥾', max: 10, cost: (n) => ({ coal: 6 * n, meat: 6 * n, ...ironUp(n) }) }, // Lv10 で打ち止め（その先は犬ぞり）
 };
 const MAX_UP = 26;
+const upMax = (k) => UPS[k].max || MAX_UP;
+// 犬ぞり（第3章〜）: 犬小屋の Lv = つなげる犬の数。犬は各地方で見つけて連れ帰る
+const SLED_MAX = 6;
+const dogK = (n) => 1.9 + 0.12 * (n - 1); // 1匹 1.90（ブーツ Lv10 の 1.80 より少し速い）〜 6匹 2.50
+const DOG_EAT = 20; // 1匹が肉を1個食べるまでに走る秒数
+const KENNEL = { x: 8.5, z: -5.5 };
 // 装備の効き目（コートは Lv5 まで 13%ずつ、その先はゆるやかに 100% に近づく）
 const coatK = (lv) => (lv <= 5 ? 0.13 * lv : lv <= 10 ? 0.65 + 0.05 * (lv - 5) : 1 - 0.1 * Math.pow(0.85, lv - 10));
 // ブーツの速さ（Lv10 から先はゆるやかに）
@@ -171,6 +177,7 @@ const KIND = {
   gearworks: { name: '歯車工房', icon: '⚙️', r: 1.6 },
   starhut: { name: '星見小屋', icon: '🌟', r: 1.6 },
   landmark: { name: '', icon: '', r: 2.0 },
+  kennel: { name: '犬ぞり', icon: '🛷', r: 1.4 },
   up: { name: '', icon: '', r: 0 },
 };
 const JOBS = ['stoker', 'lumber', 'mine', 'ironmine', 'quarry', 'obsmine', 'gearworks', 'starhut', 'hunter'];
@@ -222,6 +229,14 @@ const PADS = [
   P('lodge6', 'lodge', 8, 18, [{ wood: 280, coal: 120, iron: 50, crystal: 10 }], (s) => s.q >= CH3 + 9 && flvOf(s) >= 11),
   // 灯台の旅人(5人)を迎える寝床（第3章までの寝床は 62 で、60人＋5人には足りない）
   P('lodge7', 'lodge', -13, -15, [{ wood: 300, coal: 130, iron: 55, crystal: 10 }], (s) => s.q >= CH3 + 14),
+  P('kennel', 'kennel', KENNEL.x, KENNEL.z, [
+    { wood: 200, iron: 40, crystal: 10, meat: 40, flv: 11 },
+    { wood: 260, iron: 60, crystal: 15, obsidian: 10, meat: 60, flv: 13 },
+    { wood: 320, iron: 80, crystal: 20, obsidian: 20, meat: 80, flv: 15 },
+    { wood: 380, iron: 100, crystal: 25, gear: 10, meat: 100, flv: 17 },
+    { wood: 440, iron: 120, crystal: 30, gear: 20, star: 8, meat: 120, flv: 19 },
+    { wood: 500, iron: 140, crystal: 40, gear: 25, star: 15, meat: 150, flv: 21 },
+  ], (s) => s.q >= CH3 + 2),
   P('lighthouse', 'lighthouse', 17, 191, [{ wood: 250, coal: 100, iron: 50 }, { wood: 350, coal: 150, iron: 90, crystal: 20 }, { coal: 300, iron: 80, crystal: 40, flv: 12 }], (s) => s.q >= CH3 + 8),
 ];
 // 既存の建物は第2章で上の段階を追加（鉄とかまど Lv7 以上が要る）
@@ -328,7 +343,10 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     obsidianIn: 0, gearIn: 0, starIn: 0,
     miners: 5, kids: 5, soldiers: 6, nomads: 5, climbers: 5, citizens: 8, captives: 6,
     chSeen: 1, spring: false,
+    // 犬ぞり: 連れ帰った犬（id → 1）、🛷 をオフにしているか
+    dogs: {}, sledOff: false,
   });
+  let bootRefund = null; // ブーツ Lv11 以上だった古いセーブに返した材料
   const load = () => {
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY));
@@ -337,6 +355,18 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         // 古いセーブ: 白熊の記録と見た章を新しい形へ
         if (o.k_bear == null) { o.k_bear = o.bearKills || 0; o.d_bear = o.bearDay || 0; }
         o.chSeen = Math.max(o.chSeen || 1, o.ch3 ? 3 : o.ch2 ? 2 : 1);
+        // ブーツは Lv10 で打ち止めになった: Lv11 以上に払った材料を資材置き場へ返す
+        const bl = o.built.up_boots || 0, bmax = UPS.boots.max;
+        if (bl >= bmax) {
+          const back = {};
+          const addC = (c) => { for (const t of TYPES) if (c[t]) back[t] = (back[t] || 0) + c[t]; };
+          for (let n = bmax + 1; n <= bl; n++) addC(UPS.boots.cost(n));
+          if (o.paid.up_boots) { addC(o.paid.up_boots); delete o.paid.up_boots; }
+          o.built.up_boots = bmax;
+          o.stock = { ...o.stock };
+          for (const t in back) o.stock[t] = (o.stock[t] || 0) + back[t];
+          if (Object.keys(back).length) bootRefund = back;
+        }
         return o;
       }
     } catch {}
@@ -891,6 +921,15 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   ];
   const logPile = (x, z) => [0, 1, 2].map((i) => part(Cyl(0.15, 0.15, 1.1, 6), 0x8a5a36, [x, 0.15 + (i === 2 ? 0.26 : 0), z + (i === 2 ? 0 : (i - 0.5) * 0.32)], [Math.PI / 2, 0, 0]));
   const BLD = {
+    // 犬小屋とそり置き場
+    kennel: () => merged([
+      part(Box(1.5, 0.9, 1.3), 0x8a5d3b, [-0.4, 0.45, 0]),
+      part(Cone(1.25, 0.7, 4), 0xb5473a, [-0.4, 1.25, 0], [0, Math.PI / 4, 0]),
+      part(Box(0.5, 0.55, 0.06), DARK, [-0.4, 0.3, 0.66]),
+      part(Box(0.08, 0.06, 1.6), 0x5a3d26, [0.75, 0.05, 0]), part(Box(0.08, 0.06, 1.6), 0x5a3d26, [1.35, 0.05, 0]),
+      part(Box(0.75, 0.06, 1.1), WOOD, [1.05, 0.22, -0.1]),
+      part(Box(0.06, 0.7, 0.06), WOOD, [0.75, 0.55, -0.6]), part(Box(0.06, 0.7, 0.06), WOOD, [1.35, 0.55, -0.6]), part(Box(0.66, 0.06, 0.06), WOOD, [1.05, 0.9, -0.6]),
+    ]),
     tent: () => merged([
       part(Cone(1.3, 1.9, 4), 0xd98c4a, [0, 0.95, 0], [0, Math.PI / 4, 0]),
       part(Cone(0.5, 0.7, 4), SNOW, [0, 1.58, 0], [0, Math.PI / 4, 0]),
@@ -1158,7 +1197,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   }
   const ROCKFIELDS = []; // 雪原の岩場の中心（ミニマップに出す）
   {
-    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3);
+    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
     let tries = 0;
     while (nodes.filter((n) => n.type === 'coal').length < 14 && tries++ < 2000) {
       const a = rnd() * TAU, r = 3 + rnd() * 9, x = COAL.x + Math.cos(a) * r, z = COAL.z + Math.sin(a) * r;
@@ -1458,7 +1497,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   {
     // ---- 第3章: 氷河の洞窟の氷晶と、凍った海の釣り穴 ----
     let tries = 0;
-    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3);
+    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
     const C = AREAS.cave, clear = (x, z, g) => extraCol.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + g);
     while (nodes.filter((n) => n.type === 'crystal').length < 12 && tries++ < 3000) {
       const a = rnd() * TAU, r = 2 + rnd() * 9, x = C.x + 4 + Math.cos(a) * r, z = C.z + Math.sin(a) * r;
@@ -1632,7 +1671,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   const padLevel = (p) => S.built[p.id] || 0;
   function padCost(p) {
     const lv = padLevel(p);
-    if (p.kind === 'up') return lv >= MAX_UP ? null : UPS[p.up].cost(lv + 1);
+    if (p.kind === 'up') return lv >= upMax(p.up) ? null : UPS[p.up].cost(lv + 1);
     return p.levels[lv] || null;
   }
   function padActive(p) {
@@ -1711,6 +1750,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (p.kind === 'lighthouse') return ['', '🏮 灯台の土台', '🏮 灯台の塔', '🏮 灯台に火をともす'][lv + 1];
     if (p.title) return `${KIND[p.kind].icon} ${p.title}`;
     if (p.kind === 'up') return `${UPS[p.up].icon} ${UPS[p.up].name} Lv${lv + 1}`;
+    if (p.kind === 'kennel') return lv ? `🛷 犬ぞり Lv${lv + 1}（犬 ${Math.min(dogCount(), lv + 1)}/${lv + 1}）` : '🛷 犬ぞりを作る';
     if (p.kind === 'furnace') return `🔥 かまど強化 Lv${flv() + 1}`;
     if (p.kind === 'pass') return `🏔️ ${PASSES[p.pass].name}の雪をどかす`;
     return `${KIND[p.kind].icon} ${KIND[p.kind].name}${lv > 0 ? ` Lv${lv + 1}` : ''}`;
@@ -1734,7 +1774,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       S.fuel = Math.min(maxFuel(), S.fuel + 40);
       burst(0, 0, 0xffb060, 24, 2);
     } else if (p.kind === 'up') {
-      say(`${UPS[p.up].icon} ${UPS[p.up].name} が Lv${lv} になった！`); snd.play('level');
+      say(lv >= upMax(p.up) && p.up === 'boots' ? '🥾 スノーブーツが最大 Lv10 に！この先は犬ぞりで速くなろう（第3章〜）' : `${UPS[p.up].icon} ${UPS[p.up].name} が Lv${lv} になった！`, 3.5); snd.play('level');
       burst(p.x, p.z, 0xffe27a, 16);
     } else {
       if (lv === 1) placeBuilding(p, true);
@@ -1754,6 +1794,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       }[p.kind];
       const lhMsg = ['', '', '🏮 灯台の塔が建った！あとは火をともすだけ', '🏮 灯台に火がともった！光が凍てつく海を照らす'];
       if (p.kind === 'landmark' && lv > 1) { say(LANDMARKS[p.lm].msgs[1], 4); snd.play('level'); }
+      else if (p.kind === 'kennel') say(lv > 1 ? `🛷 犬ぞり Lv${lv}！犬を${lv}匹までつなげる` : dogCount() ? '🛷 犬ぞりができた！村の外では犬が引いてくれる。肉を背中に積んでおこう' : '🛷 犬ぞりができた！各地の迷い犬を探して連れ帰ろう', 4);
       else if (p.kind === 'outpost' && p.title) say(`🔥 ${p.title}！ここで暖まれる。倒れてもここで目覚める`);
       else say(p.kind === 'lighthouse' ? lhMsg[lv] || msg : lv > 1 ? `${KIND[p.kind].icon} ${KIND[p.kind].name} Lv${lv}！働き手が増えた` : msg);
       burst(pp.x, pp.z, 0xffffff, 18);
@@ -3013,6 +3054,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
 
   function collapse(why) {
     player.carrier.clear(); player.dump = null;
+    dogsLost();
     // 雪原で倒れたら、前哨キャンプがあればそこで目覚める
     const op = zoneOf(player.x, player.z) === 2 ? nearestOf(pads.filter((p) => p.kind === 'outpost' && S.built[p.id])) : null, atOp = !!op;
     if (atOp) { player.x = op.x; player.z = op.z + 2.2; } else { player.x = 0; player.z = 3.2; }
@@ -3133,8 +3175,16 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const jl = Math.hypot(jx, jz);
     if (jl > 1) { jx /= jl; jz /= jl; }
     const cold = player.warmth < 25;
-    const spd = 5.6 * bootK(up('boots')) * (cold ? 0.7 : 1);
+    // 村の外（雪原・各地方）では犬ぞりに乗る。肉が切れると犬がへばってブーツ Lv10 の速さまで落ちる
+    const nDog = hitched(), wasRiding = riding;
+    riding = nDog > 0 && !S.sledOff && zoneOf(player.x, player.z) === 2;
+    if (riding && !wasRiding) { hungry = false; sledHunger = 0; }
+    if (hungry && player.carrier.count('meat') > 0) hungry = false;
+    const bk = bootK(up('boots')), tK = riding ? (hungry ? Math.max(bk, bootK(UPS.boots.max)) : dogK(nDog)) : bk;
+    player.spK = riding ? player.spK + (tK - player.spK) * Math.min(1, dt * (tK > player.spK ? 3 : 0.8)) : bk;
+    const spd = 5.6 * player.spK * (cold ? 0.7 : 1);
     player.moving = jl > 0.1;
+    if (riding && player.moving) feedDogs(dt, nDog);
     // 氷の上はすべる（入力にゆっくり追いつく）
     const ice = onIce(player.x, player.z), tvx = player.moving ? jx * spd : 0, tvz = player.moving ? jz * spd : 0;
     const ik = ice ? Math.min(1, dt * 1.6) : 1;
@@ -3149,7 +3199,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (player.moving) {
       player.face = angLerp(player.face, Math.atan2(jx, jz), Math.min(1, dt * 14));
       stepT -= dt;
-      if (stepT <= 0) { stepT = 0.3 / bootK(up('boots')); snd.play('step', 0.8 + R() * 0.4); }
+      if (stepT <= 0) { stepT = (riding ? 0.22 : 0.3) / player.spK; snd.play('step', (riding ? 0.5 : 0.8) + R() * 0.4); }
     }
     const warm = inHeat(player.x, player.z);
     if (warm) {
@@ -3232,8 +3282,9 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     }
     pl.g.position.set(player.x, 0, player.z);
     pl.g.rotation.y = player.face;
-    animPerson(pl, player.moving, dt);
+    animPerson(pl, player.moving && !riding, dt);
     player.carrier.update(dt);
+    updDogs(dt, spd);
 
     // ---- 生存者 ----
     if (S.q >= 3) {
@@ -3526,6 +3577,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     for (const p of warmPads) if (S.built[p.id] && p.kind !== 'lighthouse') g.fillText('🔥', X(p.x), Z(p.z));
     g.fillStyle = '#5fd0ff';
     for (const o of people) if (o.state === 'wild') { g.beginPath(); g.arc(X(o.x), Z(o.z), px * 0.018, 0, TAU); g.fill(); }
+    for (const d of DOGS) if (d.state === 'wild' && S.q >= CH[d.ch] + 1 && S.found[d.id]) g.fillText('🐕', X(d.x), Z(d.z));
     g.fillStyle = '#ff3b5c';
     for (const bw of wolves) if (bw.boss) { g.beginPath(); g.arc(X(bw.x), Z(bw.z), px * 0.03, 0, TAU); g.fill(); }
     const q = QUESTS[S.q], tg = q && q.target();
@@ -3536,6 +3588,134 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const sz = px * 0.05;
     g.beginPath(); g.moveTo(0, -sz); g.lineTo(sz * 0.7, sz * 0.7); g.lineTo(-sz * 0.7, sz * 0.7); g.closePath(); g.fill(); g.stroke();
     g.restore();
+  }
+
+  // =====================================================================
+  // 犬ぞり: 迷い犬・そり・肉
+  // =====================================================================
+  const DOGS = [
+    { id: 'coast', ch: 3, at: W(REG.coast, -15, 2), col: 0xc8a070, name: '難破船のそり犬' },
+    { id: 'volcano', ch: 4, at: W(REG.volcano, 12, 18), col: 0x5a4a44, name: '鉱夫の荷運び犬' },
+    { id: 'forest', ch: 5, at: W(REG.forest, 8, -19), col: 0xe8e0d0, name: '森の迷い犬' },
+    { id: 'ruins', ch: 6, at: W(REG.ruins, 2, 15), col: 0x8a5a3a, name: '砦の番犬' },
+    { id: 'aurora', ch: 7, at: W(REG.aurora, 12, -10), col: 0x9aa0a8, name: '遊牧の民のそり犬' },
+    { id: 'yeti', ch: 8, at: W(REG.yeti, 2, -12), col: 0xd8b890, name: '登山隊の救助犬' },
+  ];
+  const dogCount = () => DOGS.filter((d) => S.dogs[d.id]).length;
+  const sledLv = () => S.built.kennel || 0;
+  const hitched = () => Math.min(dogCount(), sledLv());
+  for (const d of DOGS) {
+    const w = makeWolf(false, { color: d.col, scale: 0.72 });
+    w.g.visible = false; scene.add(w.g);
+    Object.assign(d, { w, x: d.at.x, z: d.at.z, face: R() * TAU, moving: false, state: S.dogs[d.id] ? 'home' : 'wild', label: null, heard: false });
+  }
+  // そり（プレイヤーの足もと）と引き綱
+  const sledRig = new THREE.Group();
+  {
+    const sled = meshOf(merged([
+      part(Box(0.08, 0.06, 1.7), 0x5a3d26, [-0.32, 0.04, 0.15]), part(Box(0.08, 0.06, 1.7), 0x5a3d26, [0.32, 0.04, 0.15]),
+      part(Box(0.08, 0.06, 0.3), 0x5a3d26, [-0.32, 0.12, 1.0], [-0.6, 0, 0]), part(Box(0.08, 0.06, 0.3), 0x5a3d26, [0.32, 0.12, 1.0], [-0.6, 0, 0]),
+      part(Box(0.72, 0.06, 1.1), WOOD, [0, 0.16, 0.25]),
+      part(Box(0.06, 0.75, 0.06), WOOD, [-0.32, 0.5, -0.45]), part(Box(0.06, 0.75, 0.06), WOOD, [0.32, 0.5, -0.45]),
+      part(Box(0.7, 0.06, 0.06), WOOD, [0, 0.86, -0.45]),
+    ]));
+    sled.castShadow = true;
+    sledRig.add(sled);
+  }
+  const rope = new THREE.Mesh(Box(0.035, 0.035, 1), lam(0x3b2a1e));
+  rope.position.y = 0.4; sledRig.add(rope);
+  sledRig.visible = false; scene.add(sledRig);
+  let riding = false, sledHunger = 0, hungry = false, lowWarned = false;
+  player.spK = 1;
+  // 犬の居場所（村の犬小屋の横・そりの前）
+  const kennelSpot = (i) => ({ x: KENNEL.x + 1.9 + (i % 2) * 0.8, z: KENNEL.z - 1 + Math.floor(i / 2) * 0.9 });
+  function teamSpot(i, n) {
+    const row = Math.floor(i / 2), side = n % 2 && i === n - 1 ? 0 : i % 2 ? 1 : -1;
+    const f = 1.55 + row * 0.95, sx = side * 0.3, fx = Math.sin(player.face), fz = Math.cos(player.face);
+    return { x: player.x + fx * f + fz * sx, z: player.z + fz * f - fx * sx };
+  }
+  function dogsLost() {
+    // 倒れたら、ついてきていた犬は元の場所へ戻る
+    for (const d of DOGS) if (d.state === 'follow') { d.state = 'wild'; d.x = d.at.x; d.z = d.at.z; }
+  }
+  function updDogs(dt, playerSpeed) {
+    const team = DOGS.filter((d) => d.state === 'home').slice(0, hitched());
+    let k = 0;
+    for (const d of DOGS) {
+      const w = d.w, on = S.q >= CH[d.ch] + 1;
+      if (d.state === 'wild') {
+        w.g.visible = on;
+        if (!on) continue;
+        const dd = Math.hypot(player.x - d.x, player.z - d.z);
+        if (!d.label) d.label = mkLabel();
+        d.label.set('🐕 くぅーん'); d.label.pos.set(d.x, 1.1, d.z); d.label.show = dd < 40;
+        if (!d.heard && dd < 28) { d.heard = true; say('🐕 近くで犬の鳴き声がする…'); }
+        d.moving = false;
+        if (dd < 2.3) {
+          d.state = 'follow'; d.label.kill(); d.label = null;
+          burst(d.x, d.z, 0xffffff, 10);
+          say(`🐕 ${d.name}を見つけた！村まで連れて帰ろう`, 3.5); snd.play('found');
+        }
+      } else if (d.state === 'follow') {
+        w.g.visible = true;
+        const dd = Math.hypot(player.x - d.x, player.z - d.z);
+        if (dd > 1.6) go(d, player.x, player.z, Math.max(8, playerSpeed * 1.15), dt, 1.4); else d.moving = false;
+        if (Math.hypot(d.x, d.z) < Math.max(9, heatR())) {
+          d.state = 'home'; S.dogs[d.id] = 1;
+          const n = dogCount();
+          say(sledLv() ? (n > sledLv() ? `🐕 犬が仲間になった！（${n}匹）そりを強化すればつなげる` : `🐕 犬が仲間になった！（${n}匹）そりにつないだ`) : `🐕 犬が仲間になった！（${n}匹）犬小屋で犬ぞりを作ろう`, 3.5);
+          snd.play('rescue'); burst(d.x, d.z, 0xffe27a, 14);
+          save();
+        }
+      } else {
+        const ti = team.indexOf(d);
+        if (riding && ti >= 0) {
+          const t = teamSpot(ti, team.length);
+          if (!d.inTeam) { d.inTeam = true; d.x = t.x; d.z = t.z; burst(t.x, t.z, 0xffffff, 6, 0.3); }
+          const kk = Math.min(1, dt * 14);
+          d.x += (t.x - d.x) * kk; d.z += (t.z - d.z) * kk;
+          d.face = player.face; d.moving = player.moving;
+        } else {
+          const t = kennelSpot(k++);
+          if (d.inTeam) { d.inTeam = false; d.x = t.x; d.z = t.z; }
+          if (moveTo(d, t.x, t.z, 4, dt, 0.1)) { d.face = angLerp(d.face, Math.PI, Math.min(1, dt * 4)); }
+        }
+        w.g.visible = true;
+      }
+      w.g.position.set(d.x, 0, d.z); w.g.rotation.y = d.face;
+      if (d.moving) w.phase += dt * (d.inTeam ? 18 : 13);
+      w.legs.forEach((l, i) => { l.rotation.x = d.moving ? Math.sin(w.phase + (i % 2 ? Math.PI : 0) + (i > 1 ? 0.6 : 0)) * 0.7 : 0; });
+    }
+    // そりと引き綱
+    sledRig.visible = riding;
+    if (riding) {
+      sledRig.position.set(player.x, 0, player.z); sledRig.rotation.y = player.face;
+      const rows = Math.ceil(team.length / 2), len = 0.55 + rows * 0.95;
+      rope.scale.z = len; rope.position.z = 0.95 + len / 2 - 0.3;
+    }
+  }
+  // 肉を食べる（走っている間だけ）
+  function feedDogs(dt, n) {
+    sledHunger += (n * dt) / DOG_EAT;
+    while (sledHunger >= 1) {
+      const it = player.carrier.take((t) => t === 'meat');
+      if (!it) {
+        sledHunger = 1;
+        if (!hungry) { hungry = true; say('🍖 背中に肉がない…犬たちがへばっている', 3.5); }
+        return;
+      }
+      sledHunger -= 1; hungry = false;
+      const lead = DOGS.find((d) => d.inTeam) || player;
+      fly(it.mesh, it.wp, new V3(lead.x, 0.6, lead.z), 0.3, () => scene.remove(it.mesh), 0.6);
+      const left = player.carrier.count('meat');
+      if (left <= 5 && !lowWarned) { lowWarned = true; say(left ? `🍖 背中の肉が残りわずか（あと${left}個）` : '🍖 背中の肉を食べきった'); }
+    }
+    if (player.carrier.count('meat') > 5) lowWarned = false;
+  }
+  function toggleSled() {
+    S.sledOff = !S.sledOff;
+    say(S.sledOff ? '🛷 犬ぞりをオフにした（肉を節約して歩く）' : '🛷 犬ぞりをオンにした（村の外で犬が引く）');
+    save();
   }
 
   function syncUI(night) {
@@ -3562,6 +3742,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     ui.cold = Math.max(0, 1 - player.warmth / 60);
     ui.stock = { ...S.stock };
     ui.workers = people.filter((o) => o.job).length;
+    ui.sled = hitched() > 0; ui.sledOff = !!S.sledOff; ui.riding = riding; ui.dogs = hitched();
+    ui.meat = player.carrier.count('meat'); ui.hungry = riding && hungry;
   }
 
   // =====================================================================
@@ -3619,12 +3801,19 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       // 第1章をクリア済みのセーブで初めて遊ぶとき
       // 前の章をクリア済みのセーブで、新しい章を初めて遊ぶとき
       const c = chOf(S.q);
-      if (c >= 2 && S.q < QUESTS.length && (S.chSeen || 1) < c) { S.chSeen = c; S.ch2 = true; if (c >= 3) S.ch3 = true; save(); wait(0.4, () => chapterFx(c, 0)); }
+      const newCh = c >= 2 && S.q < QUESTS.length && (S.chSeen || 1) < c;
+      if (newCh) { S.chSeen = c; S.ch2 = true; if (c >= 3) S.ch3 = true; save(); wait(0.4, () => chapterFx(c, 0)); }
+      if (bootRefund) {
+        const txt = TYPES.filter((t) => bootRefund[t]).map((t) => `${ICON[t]}${bootRefund[t]}`).join(' ');
+        bootRefund = null; save();
+        wait(newCh ? 5 : 1, () => say(`🥾 スノーブーツは Lv10 が最大になりました。払った材料を資材置き場に返しました（${txt}）`, 6));
+      }
     },
     setJoy(x, z) { joy.x = x; joy.z = z; },
     dropAll,
+    toggleSled,
     audio: snd,
-    debug: { S, player, people, wolves, pads, nodes, setTime: (v) => (S.time = v), blizzard: () => { blizz = 50; }, finish: (id) => completePad(padById[id]), quests: QUESTS, REG, beds: () => beds(), ribbons, chapter: chapterFx },
+    debug: { S, player, people, wolves, pads, nodes, setTime: (v) => (S.time = v), blizzard: () => { blizz = 50; }, finish: (id) => completePad(padById[id]), quests: QUESTS, REG, beds: () => beds(), ribbons, chapter: chapterFx, dogs: DOGS, sled: () => ({ riding, hungry, spK: player.spK, n: hitched() }), step: (dt) => update(dt), padTitle: (id) => padTitle(padById[id]), padActive: (id) => padActive(padById[id]) },
     destroy(wipe) {
       if (wipe) { try { localStorage.removeItem(SAVE_KEY); } catch {} } else save();
       cancelAnimationFrame(raf);
