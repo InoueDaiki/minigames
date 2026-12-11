@@ -19,11 +19,14 @@
   let resetArm = $state(false);
   let joyUI = $state(null); // { ox, oy, kx, ky }
   let bagOpen = $state(false); // リュックの中身パネル
+  let mapBig = $state(false); // ミニマップの拡大表示
   const carryList = $derived(ORDER.filter((t) => ui.carry[t] > 0).map((t) => ({ t, n: ui.carry[t] })));
   function bagKey(e) {
     if (!started || e.repeat) return;
     const k = e.key.toLowerCase();
     if (k === 'e' || k === 'i') { bagOpen = !bagOpen; e.preventDefault(); }
+    else if (k === 'm' && ui.ch >= 2) { mapBig = !mapBig; e.preventDefault(); }
+    else if (k === 'escape' && mapBig) { mapBig = false; e.preventDefault(); }
     else if (k === 'escape' && bagOpen) { bagOpen = false; e.preventDefault(); }
   }
 
@@ -194,7 +197,14 @@
         <span class="pill small stockpill">📦 {ICON.wood}{ui.stock.wood} {ICON.coal}{ui.stock.coal} {ICON.meat}{ui.stock.meat}{#each EXTRA as t}{#if ui.ch >= UNLOCK[t] || ui.stock[t] > 0}&nbsp;{ICON[t]}{ui.stock[t]}{/if}{/each}</span>
       {/if}
     </div>
-    {#if ui.ch >= 2}<canvas class="minimap" bind:this={mapEl}></canvas>{/if}
+    {#if ui.ch >= 2}
+      {#if mapBig}
+        <div class="mapback" role="presentation" onpointerdown={(e) => { e.stopPropagation(); mapBig = false; }}></div>
+        <button class="mapclose" aria-label="地図を閉じる（Esc）" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); mapBig = false; }}>✕</button>
+      {/if}
+      <canvas class="minimap" class:big={mapBig} bind:this={mapEl} role="button" tabindex="-1" aria-label={mapBig ? '地図を閉じる' : '地図を拡大する（M）'}
+        onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); mapBig = !mapBig; }}></canvas>
+    {/if}
   {/if}
 
   {#if joyUI}
@@ -225,6 +235,7 @@
         <li>🔥 かまどに燃料を運んで、暖かい範囲を守ろう</li>
         <li>🏗️ 光るマスに資材を運ぶと建物が建つ</li>
         <li>🎒 リュック（キーは E）を押すと手持ちの資材が見られる</li>
+        <li>🗺️ 右下の地図（キーは M）を押すと大きく見られる</li>
         <li>🎒 資材置き場の近くで「降ろす」（キーは Q）を押すと、背中の荷物を置き場に置ける</li>
       </ul>
     </div>
@@ -425,8 +436,19 @@
   .area { font-weight: 800; }
   .minimap {
     position: absolute; inset: auto; right: calc(var(--safe-r) + 8px); bottom: calc(var(--safe-b) + 10px);
-    width: 108px; height: 108px; border-radius: 50%; pointer-events: none;
+    width: 108px; height: 108px; border-radius: 50%; pointer-events: auto; cursor: zoom-in; z-index: 3;
     box-shadow: 0 0 0 3px rgba(255, 255, 255, .7), 0 4px 10px rgba(0, 0, 0, .3);
+  }
+  .minimap.big {
+    --mz: min(88vw, calc(100vh - var(--safe-t) - var(--safe-b) - 90px), 560px);
+    width: var(--mz); height: var(--mz); right: calc(50% - var(--mz) / 2); bottom: calc(50% - var(--mz) / 2);
+    cursor: zoom-out; z-index: 6; box-shadow: 0 0 0 4px rgba(255, 255, 255, .85), 0 8px 30px rgba(0, 0, 0, .45);
+  }
+  .mapback { position: absolute; inset: 0; z-index: 5; background: rgba(10, 16, 30, .45); }
+  .mapclose {
+    position: absolute; top: calc(var(--safe-t) + 12px); right: calc(var(--safe-r) + 12px); z-index: 7;
+    width: 44px; height: 44px; border-radius: 50%; border: 0; background: #fff; color: #0f0d2b;
+    font: 900 20px/1 var(--font); cursor: pointer; box-shadow: 0 3px 0 rgba(15, 13, 43, .3);
   }
 
   .joy {
