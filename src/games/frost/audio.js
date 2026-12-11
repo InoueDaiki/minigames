@@ -3,7 +3,6 @@
 //  - 環境音: 風（寒波で強まる）、かまどのパチパチ（近いほど大きい）
 //  - 効果音: play(name, vol)
 
-const MUTE_KEY = 'frost-muted';
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
 // 和音（MIDI）: 昼 Dm–B♭–F–C / 夜 Dm–Gm–B♭–A
@@ -15,9 +14,6 @@ const PROG = {
 const SCALE = [62, 65, 67, 69, 72, 74, 77, 79, 81];
 
 export function createAudio() {
-  let muted = false;
-  try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch {}
-
   let ctx = null, master, music, sfx, amb, noiseBuf;
   let windSrc, windGain, windFilt, windLfo;
   let timer = 0, nextT = 0, step = 0, phrase = [];
@@ -29,7 +25,7 @@ export function createAudio() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
     try { ctx = new AC(); } catch { return false; }
-    master = ctx.createGain(); master.gain.value = muted ? 0 : 0.9;
+    master = ctx.createGain(); master.gain.value = 0.9;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 4;
     master.connect(comp).connect(ctx.destination);
@@ -222,7 +218,7 @@ export function createAudio() {
   const later = (s, fn) => setTimeout(() => ctx && fn(), s * 1000);
 
   function play(name, v = 1) {
-    if (!ctx || muted || v <= 0.02) return;
+    if (!ctx || v <= 0.02) return;
     const now = ctx.currentTime;
     if (last[name] && now - last[name] < (MIN_GAP[name] || 0.03)) return;
     last[name] = now;
@@ -323,12 +319,6 @@ export function createAudio() {
     },
     play,
     set(o) { Object.assign(st, o); },
-    get muted() { return muted; },
-    setMuted(m) {
-      muted = m;
-      try { localStorage.setItem(MUTE_KEY, m ? '1' : '0'); } catch {}
-      if (ctx) master.gain.setTargetAtTime(m ? 0 : 0.9, ctx.currentTime, 0.05);
-    },
     suspend(on) { if (ctx) on ? ctx.suspend() : ctx.resume(); },
     destroy() {
       clearInterval(timer);
