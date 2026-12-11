@@ -875,10 +875,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       part(Cone(1.4, 0.9, 4), SNOW, [0, 4.85, 0], [0, Math.PI / 4, 0]),
     ]),
     pile: () => merged([
+      // 木・石炭・肉の板（あとから使う資源の板は buildPileItems で別に作り、解放されたら出す）
       ...[-1.6, 0, 1.6].map((x) => part(Box(1.35, 0.14, 1.9), 0x9c7550, [x, 0.07, 0])),
-      part(Box(1.35, 0.14, 1.9), 0x7d7680, [0, 0.07, 2.3]), // 鉄置き場
-      part(Box(1.35, 0.14, 1.9), 0x8fb8d0, [1.6, 0.07, 2.3]), // 氷晶置き場
-      part(Box(1.35, 0.14, 1.9), 0x3a3346, [-1.6, 0.07, 2.3]), part(Box(1.35, 0.14, 1.9), 0x8a7a5a, [-1.6, 0.07, 4.6]), part(Box(1.35, 0.14, 1.9), 0xd8c87a, [0, 0.07, 4.6]),
       part(Box(0.12, 0.7, 0.12), WOOD, [-2.35, 0.35, -0.9]), part(Box(0.7, 0.45, 0.06), 0xd8c09a, [-2.35, 0.8, -0.9]),
     ]),
   };
@@ -1734,9 +1732,16 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
 
   // 資材置き場の山
   const pileItems = Object.fromEntries(TYPES.map((t) => [t, []]));
-  const pileLabels = {};
+  const pileLabels = {}, pileBoards = {};
+  const BOARD_COL = { iron: 0x7d7680, crystal: 0x8fb8d0, obsidian: 0x3a3346, gear: 0x8a7a5a, star: 0xd8c87a };
+  // その資源の板を出すか（章で解放済み、またはすでに置いてある）
+  const pileOpen = (t) => S.stock[t] > 0 || chOf(S.q) >= UNLOCK[t];
   function buildPileItems() {
     for (const t of TYPES) {
+      if (BOARD_COL[t]) {
+        const b = meshOf(part(Box(1.35, 0.14, 1.9), BOARD_COL[t], [PILE[t].x, 0.07, PILE[t].z]));
+        b.visible = pileOpen(t); scene.add(b); pileBoards[t] = b;
+      }
       for (let i = 0; i < 24; i++) {
         const m = makeItem(t), c = i % 2, r = Math.floor(i / 2) % 3, l = Math.floor(i / 6);
         m.position.set(PILE[t].x + (c - 0.5) * 0.6, 0.25 + l * 0.24, PILE[t].z + (r - 1) * 0.55);
@@ -1759,7 +1764,10 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     sAt('pick', PILE[t].x, PILE[t].z, 0.6);
     return true;
   }
-  const pileAt = (x, z) => S.built.pile ? TYPES.find((t) => Math.abs(x - PILE[t].x) < 0.75 && Math.abs(z - PILE[t].z) < 1.05) : null;
+  const pileAt = (x, z) => S.built.pile ? TYPES.find((t) => pileOpen(t) && Math.abs(x - PILE[t].x) < 0.75 && Math.abs(z - PILE[t].z) < 1.05) : null;
+  // 「降ろす」で置き場に置かれる範囲: 出ている板のどれかから 2.6 以内
+  const nearPileArea = (x, z) => S.built.pile && TYPES.some((t) => pileOpen(t)
+    && Math.hypot(Math.max(0, Math.abs(x - PILE[t].x) - 0.68), Math.max(0, Math.abs(z - PILE[t].z) - 0.95)) < 2.6);
 
   // かまどへ燃料
   let furnPend = 0;
@@ -2422,7 +2430,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
 
   function dropAll() {
     if (!player.carrier.n || player.dump) return;
-    const nearPile = S.built.pile && Math.hypot(player.x - PILE.coal.x, player.z - PILE.coal.z) < 4.2;
+    const nearPile = nearPileArea(player.x, player.z);
     player.dump = nearPile ? 'pile' : 'ground';
     player.noPick = true;
     snd.play('drop');
@@ -2857,8 +2865,10 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (S.built.pile) {
       for (const t2 of TYPES) {
         const c = S.stock[t2];
+        const open = pileOpen(t2);
+        if (pileBoards[t2]) pileBoards[t2].visible = open;
         pileItems[t2].forEach((m, i) => { m.visible = i < c; });
-        pileLabels[t2].show = Math.hypot(PILE[t2].x - player.x, PILE[t2].z - player.z) < 24 && (c > 0 || chOf(S.q) >= UNLOCK[t2]);
+        pileLabels[t2].show = Math.hypot(PILE[t2].x - player.x, PILE[t2].z - player.z) < 24 && open;
         pileLabels[t2].set(`${ICON[t2]} ${c}`);
       }
     }
