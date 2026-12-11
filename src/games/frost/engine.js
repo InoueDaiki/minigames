@@ -1922,7 +1922,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   };
   const PERS_K = Object.keys(PERS);
   // 夜は暖まる・眠る・弾き語り・コーヒーが増え、寒波の間はみんなかまどに寄る
-  const NIGHT_W = { warm: 2, nap: 3, sit: 1.5, guitar: 1.5, coffee: 1.5, lap: 1.5, dance: 0.6, exercise: 0.3, snowman: 0.5, snowball: 0.5, chase: 0.5, shovel: 0.4, sled: 0.5 };
+  const NIGHT_W = { warm: 2, nap: 1.5, sit: 1.5, guitar: 1.5, coffee: 1.5, lap: 1.5, dance: 0.6, exercise: 0.3, snowman: 0.5, snowball: 0.5, chase: 0.5, shovel: 0.4, sled: 0.5 };
   const CAP = { guitar: 2, coffee: 3, sled: 4, warm: 5 }; // 同時にやれる人数（warm はかまど Lv を足す）
   const pick = (a) => a[Math.floor(R() * a.length)];
   const isNight = () => S.time > NIGHT_START && S.time < NIGHT_END;
@@ -1981,11 +1981,19 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     p.legL.rotation.x = p.legR.rotation.x = 0; p.swing = 0;
   }
   const PAIR = ['chat', 'chase', 'lap'];
+  const homes = () => pads.filter((p) => padLevel(p) > 0 && (p.kind === 'tent' || p.kind === 'lodge' || p.kind === 'manor') && Math.hypot(p.x, p.z) < idleR() + 1);
+  // 一番近くで弾き語りしている人の音量
+  function guitarVol() {
+    let v = 0;
+    for (const o of people) if (o.state === 'idle' && o.act?.k === 'guitar' && o.act.ph === 'do') v = Math.max(v, 1 - Math.hypot(o.x - player.x, o.z - player.z) / 18);
+    return v;
+  }
   function endIdle(o) {
     const a = o.act;
     if (!a) return;
     o.act = null; o.t = 0.5 + R() * 2;
     resetPose(o.p);
+    o.g.visible = true; // 家から出てくる
     for (const m of a.props || []) m.parent?.remove(m);
     // いっしょに遊んでいた相手も切り上げる
     const w = a.with;
@@ -2081,6 +2089,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       if (o.lastK === k && k !== 'stroll') v *= 0.4; // 同じことばかりは続けない
       if (v > 0) opts.push([k, v]);
     }
+    // ときどき家（テント・長屋・館）に帰る。夜と寒波の間はぐっと増える
+    if (homes().length) opts.push(['home', 1.2 * (o.pers === 'cozy' ? 1.5 : 1) * (night ? 5 : 1) * (blizz ? 6 : 1)]);
     // 近くで弾き語りやコーヒーをしていたら、輪に入りたくなる
     const gh = hostNear(o, 'guitar', 16, 5), ch = hostNear(o, 'coffee', 12, 2, (a) => a.sub === 'drink');
     if (gh && !blizz) opts.push(['listen', 4]);
@@ -2149,8 +2159,13 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         if (Math.hypot(tx, tz) > idleR()) break;
         return A({ tx, tz, fx: b.x, fz: b.z, dur: 5 + R() * 6 });
       }
+      case 'home': {
+        // 戸口（建物の手前）まで歩いて、中に入る
+        const b = pick(homes()), tx = b.x + (R() - 0.5) * 0.6, tz = b.z + KIND[b.kind].r + 0.5;
+        return A({ tx, tz, fx: b.x, fz: b.z, dur: (night ? 50 : 20) + R() * 30 });
+      }
       case 'nap': {
-        const bs = pads.filter((p) => padLevel(p) > 0 && (p.kind === 'tent' || p.kind === 'lodge' || p.kind === 'manor') && Math.hypot(p.x, p.z) < idleR() - 1);
+        const bs = homes();
         const b = bs.length ? pick(bs) : null, r0 = b ? KIND[b.kind].r + 1.2 : 0;
         const s = b ? freeSpot(r0, r0 + 1.8, b.x, b.z) : spot;
         return A({ tx: s.x, tz: s.z, dur: 15 + R() * 20 });
@@ -2206,6 +2221,11 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         }
         return;
       case 'warm': faceTo(o, 0, 0, dt); break;
+      case 'home':
+        if (o.g.visible) { faceTo(o, a.fx, a.fz, dt); o.g.visible = false; }
+        // 夜や寒波の間は、なかなか出てこない
+        if (a.t <= 0 && (blizz || isNight()) && R() < 0.8) a.t = 10 + R() * 15;
+        break;
       case 'watch': case 'listen': case 'cafe': faceTo(o, a.fx, a.fz, dt); break;
       case 'chat': faceTo(o, w.x, w.z, dt); break;
       case 'lap':
@@ -3442,7 +3462,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       uiT = 0.1; syncUI(night);
       if ((mapT = (mapT + 1) % 2) === 0) drawMap();
       const fd = Math.hypot(player.x, player.z);
-      snd.set({ night, blizz: blizz > 0, playing: running, fire: lit() ? Math.max(0, 1 - fd / 14) * (0.5 + 0.5 * Math.min(1, S.fuel / 40)) : 0 });
+      snd.set({ night, blizz: blizz > 0, playing: running, guitar: guitarVol(), fire: lit() ? Math.max(0, 1 - fd / 14) * (0.5 + 0.5 * Math.min(1, S.fuel / 40)) : 0 });
     }
     renderer.render(scene, camera);
   }

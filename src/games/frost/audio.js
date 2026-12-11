@@ -21,7 +21,7 @@ export function createAudio() {
   let ctx = null, master, music, sfx, amb, noiseBuf;
   let windSrc, windGain, windFilt, windLfo;
   let timer = 0, nextT = 0, step = 0, phrase = [];
-  const st = { night: false, blizz: false, fire: 0, playing: false };
+  const st = { night: false, blizz: false, fire: 0, playing: false, guitar: 0 }; // guitar: 近くの弾き語りの音量(0..1)
   const last = {};
 
   function init() {
@@ -213,6 +213,24 @@ export function createAudio() {
     try { FX[name]?.(v); } catch {}
   }
 
+  // ---------- 村人の弾き語り（BGM の和音に合わせてかき鳴らす） ----------
+  function pluck(m, t, vol) {
+    const f = mtof(m), o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = 'sawtooth'; o.frequency.value = f;
+    lp.type = 'lowpass'; lp.Q.value = 1.2;
+    lp.frequency.setValueAtTime(Math.min(9000, f * 7), t); lp.frequency.exponentialRampToValueAtTime(f * 1.4, t + 0.5);
+    env(g, t, 0.003, vol, 1.5);
+    o.connect(lp).connect(g).connect(sfx); o.start(t); o.stop(t + 1.6);
+  }
+  // 下から（down）/ 上から（up, 軽く高い弦だけ）
+  function strum(chord, t, vol, up) {
+    let ns = [chord[0], chord[1], chord[2], chord[3], chord[1] + 12];
+    if (up) ns = ns.slice(2).reverse();
+    ns.forEach((m, i) => pluck(m, t + i * 0.016, vol * (up ? 0.6 : 1)));
+    noise({ t, dur: 0.02, vol: vol * 0.5, type: 'highpass', f: 3000 });
+  }
+  const STRUM = { 0: 'd', 2: 'd', 3: 'u', 5: 'u', 6: 'd', 7: 'u' }; // 8分のどこで弾くか
+
   // ---------- BGM ----------
   function newPhrase() {
     // 2小節（16個の8分）のメロディをランダムウォークで作り、2回くり返す
@@ -276,6 +294,7 @@ export function createAudio() {
         const m = phrase[step % 16];
         if (m != null) bell(st.night ? m - 12 + 12 * (m < 70) : m, t, st.blizz ? 0.04 : st.night ? 0.07 : 0.085);
       }
+      if (st.playing && st.guitar > 0.02 && !st.blizz && STRUM[s8]) strum(chord, t, 0.05 * st.guitar, STRUM[s8] === 'u');
       nextT += eighth; step++;
     }
   }
