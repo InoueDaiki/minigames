@@ -9,7 +9,7 @@
   let engine;
   const ui = $state({
     toast: '', day: 1, best: 1, night: false, fuel: 0, lit: false, flv: 1, warmth: 100, hp: 5, hpMax: 5,
-    bag: 0, cap: 8, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
+    bag: 0, cap: 8, canUnload: false, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
     stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0, obsidian: 0, gear: 0, star: 0 }, spring: false, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '', chapter: null,
   });
   let started = $state(false);
@@ -154,7 +154,7 @@
 
     <div class="bottom" class:withmap={ui.ch >= 2}>
       <span class="pill bag">🎒<b>{ui.bag}</b></span>
-      {#if ui.bag > 0}
+      {#if ui.canUnload}
         <button class="btn dropbtn" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.dropAll(); }}>降ろす</button>
       {/if}
       {#if ui.stock.wood + ui.stock.coal + ui.stock.meat > 0 || ui.workers}
@@ -191,7 +191,7 @@
         <li>🪓 木や岩のそばに行くと自動で集める</li>
         <li>🔥 かまどに燃料を運んで、暖かい範囲を守ろう</li>
         <li>🏗️ 光るマスに資材を運ぶと建物が建つ</li>
-        <li>🎒 「降ろす」（キーは Q）で背中の荷物を置ける</li>
+        <li>🎒 資材置き場の近くで「降ろす」（キーは Q）を押すと、背中の荷物を置き場に置ける</li>
       </ul>
     </div>
   {/if}
