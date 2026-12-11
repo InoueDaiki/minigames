@@ -2331,7 +2331,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     { t: '海岸をうろつく白熊をたおそう', done: () => (S.k_bear || 0) >= 1, target: () => wolves.find((o) => o.bid === 'bear') || BEAR_HOME },
     { t: '灯台の塔を建てよう', done: () => (S.built.lighthouse || 0) >= 2, target: padT('lighthouse') },
     { t: '村を60人にしよう', prog: () => [Math.min(60, S.pop), 60], done: () => S.pop >= 60, target: () => (freeBeds() > 0 ? wildT_() : nearestOf(pads.filter((p) => (p.kind === 'tent' || p.kind === 'lodge' || p.kind === 'manor') && padActive(p)).map(padPos))) },
-    { t: 'かまどを最大 Lv12 にしよう', done: () => flv() >= FURN_MAX, target: padT('furnace') },
+    { t: 'かまどを最大 Lv12 にしよう', done: () => flv() >= 12, target: padT('furnace') },
     { t: '灯台に火をともそう', done: () => (S.built.lighthouse || 0) >= 3, target: padT('lighthouse') },
     { grp: 'travel', t: '灯台の光をたよりに来た旅人たちを迎えよう', prog: () => [5 - S.travel, 5], done: () => S.travel <= 0, target: () => groupT() },
     ...chapterQuests(),
