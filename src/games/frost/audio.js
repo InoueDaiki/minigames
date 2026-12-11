@@ -124,6 +124,22 @@ export function createAudio() {
     level() { // 強化・かまどLvアップ
       arp([69, 74, 78, 81, 86], 0.06, 0.13, 'triangle');
     },
+    chapter() { // 章が変わる: ドーンと鳴って、ファンファーレ
+      const t = ctx.currentTime;
+      tone({ f: 110, f2: 40, dur: 1.2, vol: 0.45 });
+      noise({ dur: 1.4, vol: 0.4, type: 'lowpass', f: 1800, f2: 120, a: 0.02 });
+      const fan = [[67, 0, 0.14], [67, 0.14, 0.14], [67, 0.28, 0.14], [72, 0.42, 0.7], [76, 1.12, 0.2], [74, 1.32, 0.2], [79, 1.52, 1.4]];
+      fan.forEach(([m, d, len]) => {
+        tone({ f: mtof(m), dur: len + 0.1, vol: 0.14, t: t + 0.25 + d, type: 'square' });
+        tone({ f: mtof(m - 12), dur: len + 0.1, vol: 0.12, t: t + 0.25 + d, type: 'triangle' });
+      });
+      [[60, 64, 67], [67, 71, 74, 79]].forEach((ch, j) => ch.forEach((m) => tone({ f: mtof(m), dur: j ? 1.6 : 0.8, vol: 0.06, t: t + 0.25 + (j ? 1.52 : 0.42), type: 'sawtooth' })));
+      later(1.5, () => noise({ dur: 2, vol: 0.12, type: 'highpass', f: 5000, a: 0.3 }));
+    },
+    pop() { // 花火がはじける
+      noise({ dur: 0.5, vol: 0.3, type: 'lowpass', f: 900, f2: 200 });
+      for (let i = 0; i < 6; i++) noise({ t: ctx.currentTime + 0.12 + Math.random() * 0.5, dur: 0.03, vol: 0.12, type: 'highpass', f: 4000 });
+    },
     quest() { // 目標達成
       const t = ctx.currentTime;
       tone({ f: mtof(81), dur: 0.5, vol: 0.18, t, type: 'triangle' });
@@ -197,7 +213,7 @@ export function createAudio() {
     },
     tap() { tone({ f: 880, dur: 0.06, vol: 0.12, type: 'triangle' }); },
   };
-  const MIN_GAP = { chop: 0.06, mine: 0.06, put: 0.035, step: 0.05, arrow: 0.08, pick: 0.04, howl: 3, hit: 0.05, feed: 0.12 };
+  const MIN_GAP = { chop: 0.06, mine: 0.06, put: 0.035, step: 0.05, arrow: 0.08, pick: 0.04, howl: 3, hit: 0.05, feed: 0.12, pop: 0.08 };
 
   function arp(notes, gap, vol, type) {
     const t = ctx.currentTime;

@@ -670,6 +670,48 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     }
   }
 
+  // 章が変わるときの花火: 地面から打ち上がって、空で球状にはじける
+  const fwGeo = Ico(0.22);
+  const FW_COL = [0xffd24a, 0xff6a8a, 0x7cf0ff, 0x9dff7a, 0xffa04a, 0xc89bff, 0xffffff];
+  function firework(x, z, color) {
+    const rocket = new THREE.Mesh(fwGeo, new THREE.MeshBasicMaterial({ color: 0xfff2c0 }));
+    const top = 7 + R() * 4;
+    scene.add(rocket);
+    tween(0.55, (k) => rocket.position.set(x, 0.5 + (top - 0.5) * (1 - (1 - k) ** 2), z), () => {
+      scene.remove(rocket); rocket.material.dispose();
+      snd.play('pop');
+      const n = 30;
+      for (let i = 0; i < n; i++) {
+        const m = new THREE.Mesh(fwGeo, new THREE.MeshBasicMaterial({ color: R() < 0.2 ? 0xffffff : color, transparent: true, depthWrite: false }));
+        // 球面上にほぼ均等に散らす
+        const yv = 1 - (2 * (i + 0.5)) / n, rr = Math.sqrt(1 - yv * yv), a = i * 2.39996;
+        const dx = Math.cos(a) * rr, dz = Math.sin(a) * rr, sp = 3.2 + R() * 1.2;
+        scene.add(m);
+        tween(1.3 + R() * 0.4, (k) => {
+          const e = 1 - (1 - k) ** 3;
+          m.position.set(x + dx * sp * e, top + yv * sp * e - k * k * 2.2, z + dz * sp * e);
+          m.scale.setScalar(1.3 - k); m.material.opacity = 1 - k * k;
+        }, () => { scene.remove(m); m.material.dispose(); });
+      }
+    });
+  }
+  const wait = (s, fn) => tween(s, () => {}, fn);
+  // 章の演出: 花火・カメラの揺れとズーム・ファンファーレ・画面のタイトル（UI 側）
+  let camShake = 0, camPulse = 0;
+  function chapterFx(n, clear) {
+    ui.chapter = { k: (ui.chapter?.k || 0) + 1, n, clear, icon: n > 10 ? '🌸' : CH_ICON[n], name: n > 10 ? '春が来た' : CH_NAME[n], intro: n > 10 ? '永遠の灯がともり、長い冬が終わった' : CH_INTRO[n] };
+    snd.play('chapter');
+    camShake = 0.6; camPulse = 1;
+    const cnt = n > 10 ? 16 : 10;
+    for (let i = 0; i < cnt; i++) {
+      wait(0.15 + i * 0.32 + R() * 0.1, () => {
+        const a = R() * TAU, d = 4 + R() * 7;
+        firework(player.x + Math.cos(a) * d, player.z + Math.sin(a) * d - 3, FW_COL[(i + n) % FW_COL.length]);
+      });
+    }
+    burst(player.x, player.z, 0xffe9a8, 28, 0.5);
+  }
+
   const labels = [];
   function mkLabel(cls = '') {
     const el = document.createElement('div');
@@ -3255,8 +3297,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       ui.questDone++;
       snd.play('quest');
       const nc = CH.indexOf(S.q, 2);
-      if (S.q >= QUESTS.length) { S.spring = true; S.chSeen = 11; say('🌸 第10章クリア！永遠の灯がともり、長い冬が終わった — 春が来た！', 8); snd.play('level'); }
-      else if (nc >= 2 && nc <= 10) { S.chSeen = Math.max(S.chSeen, nc); S.ch2 = true; if (nc >= 3) S.ch3 = true; say(`${nc > 2 ? `🏆 第${nc - 1}章クリア！ ` : ''}${CH_ICON[nc]} 第${nc}章「${CH_NAME[nc]}」— ${CH_INTRO[nc]}`, 7); }
+      if (S.q >= QUESTS.length) { S.spring = true; S.chSeen = 11; chapterFx(11, 10); }
+      else if (nc >= 2 && nc <= 10) { S.chSeen = Math.max(S.chSeen, nc); S.ch2 = true; if (nc >= 3) S.ch3 = true; chapterFx(nc, nc - 1); }
       else say(`✅ 達成！ 次: ${QUESTS[S.q].t}`, 3.5);
       save();
     }
@@ -3423,8 +3465,15 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const dist = Math.min(30, Math.max(18, 8 / (Math.tan((camera.fov * Math.PI) / 360) * asp)));
     camLook.set(player.x, 0.8, player.z);
     _a.set(player.x, dist * 0.82, player.z + dist * 0.57);
+    // 章の演出: ぐっと寄ってから戻る＋揺れ
+    if (camPulse > 0) { camPulse = Math.max(0, camPulse - dt * 0.45); const z = Math.sin(Math.min(1, (1 - camPulse) * 3) * Math.PI) * 0.28 + camPulse * 0.12; _a.lerp(camLook, z); }
     camPos.lerp(_a, Math.min(1, dt * 5));
     camera.position.copy(camPos);
+    if (camShake > 0) {
+      camShake = Math.max(0, camShake - dt);
+      const m = camShake * 0.9;
+      camera.position.x += (R() - 0.5) * m; camera.position.y += (R() - 0.5) * m; camera.position.z += (R() - 0.5) * m;
+    }
     camera.lookAt(camLook.x, camLook.y, camLook.z - 0.0);
   }
 
@@ -3568,12 +3617,12 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       // 第1章をクリア済みのセーブで初めて遊ぶとき
       // 前の章をクリア済みのセーブで、新しい章を初めて遊ぶとき
       const c = chOf(S.q);
-      if (c >= 2 && S.q < QUESTS.length && (S.chSeen || 1) < c) { S.chSeen = c; S.ch2 = true; if (c >= 3) S.ch3 = true; save(); say(`🆕 第${c}章「${CH_NAME[c]}」が始まった！${CH_INTRO[c]}`, 6.5); }
+      if (c >= 2 && S.q < QUESTS.length && (S.chSeen || 1) < c) { S.chSeen = c; S.ch2 = true; if (c >= 3) S.ch3 = true; save(); wait(0.4, () => chapterFx(c, 0)); }
     },
     setJoy(x, z) { joy.x = x; joy.z = z; },
     dropAll,
     audio: snd,
-    debug: { S, player, people, wolves, pads, nodes, setTime: (v) => (S.time = v), blizzard: () => { blizz = 50; }, finish: (id) => completePad(padById[id]), quests: QUESTS, REG, beds: () => beds(), ribbons },
+    debug: { S, player, people, wolves, pads, nodes, setTime: (v) => (S.time = v), blizzard: () => { blizz = 50; }, finish: (id) => completePad(padById[id]), quests: QUESTS, REG, beds: () => beds(), ribbons, chapter: chapterFx },
     destroy(wipe) {
       if (wipe) { try { localStorage.removeItem(SAVE_KEY); } catch {} } else save();
       cancelAnimationFrame(raf);

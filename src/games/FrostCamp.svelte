@@ -10,7 +10,7 @@
   const ui = $state({
     toast: '', day: 1, best: 1, night: false, fuel: 0, lit: false, flv: 1, warmth: 100, hp: 5, hpMax: 5,
     bag: 0, cap: 8, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
-    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0, obsidian: 0, gear: 0, star: 0 }, spring: false, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '',
+    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0, obsidian: 0, gear: 0, star: 0 }, spring: false, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '', chapter: null,
   });
   let started = $state(false);
   let hasSave = $state(false);
@@ -79,6 +79,20 @@
     if (ui.questDone !== lastDone) { lastDone = ui.questDone; doneFx = false; requestAnimationFrame(() => (doneFx = true)); }
   });
 
+  // 章が変わるときのタイトル演出（約5秒、操作はさまたげない）
+  let chFx = $state(null), chTimer;
+  let lastCh = 0;
+  $effect(() => {
+    const c = ui.chapter;
+    if (!c || c.k === lastCh) return;
+    lastCh = c.k; chFx = null; clearTimeout(chTimer);
+    requestAnimationFrame(() => { chFx = { ...c }; chTimer = setTimeout(() => (chFx = null), 5600); });
+  });
+  const KANJI = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+  const CONF = Array.from({ length: 36 }, (_, i) => ({
+    x: (i * 37) % 100, d: (i * 0.13) % 1.4, s: 0.8 + ((i * 7) % 5) * 0.15, c: ['#ffd24a', '#ff6a8a', '#7cf0ff', '#9dff7a', '#ffa04a', '#c89bff'][i % 6], r: (i * 53) % 360,
+  }));
+
   const hearts = $derived(Array.from({ length: ui.hpMax }, (_, i) => i < ui.hp));
 </script>
 
@@ -92,6 +106,26 @@
   {#if ui.blizz === 'on'}<div class="blizz"></div>{/if}
   <div class="hitfx" class:go={hitFx} onanimationend={() => (hitFx = false)}></div>
   <div class="faintfx" class:go={faintFx} onanimationend={() => (faintFx = false)}></div>
+
+  {#if chFx}
+    {#key chFx.k}
+      <div class="chfx" class:spring={chFx.n > 10}>
+        <div class="chdim"></div>
+        <div class="chflash"></div>
+        <div class="chrays"></div>
+        <div class="chbar top"></div><div class="chbar bot"></div>
+        {#each CONF as p}<i class="conf" style="left:{p.x}%;background:{p.c};animation-delay:{p.d}s;--s:{p.s};--r:{p.r}deg"></i>{/each}
+        <div class="chbox">
+          {#if chFx.clear}<div class="chclear">🏆 第{KANJI[chFx.clear]}章 クリア！</div>{/if}
+          <div class="chicon">{chFx.icon}</div>
+          <div class="chnum">{chFx.n > 10 ? 'ENDING' : `第${KANJI[chFx.n]}章`}</div>
+          <div class="chname">{#each [...chFx.name] as ch, i}<span style="animation-delay:{1.15 + i * 0.07}s">{ch}</span>{/each}</div>
+          <div class="chline"></div>
+          <div class="chintro">{chFx.intro}</div>
+        </div>
+      </div>
+    {/key}
+  {/if}
 
   {#if started}
     <div class="hud">
@@ -122,7 +156,7 @@
         {#if ui.qprog}<b class="qp">{ui.qprog}</b>{/if}
       </div>
       {#if ui.blizz}<div class="alert" class:on={ui.blizz === 'on'}>{ui.blizz === 'on' ? '🌨️ 寒波 — 燃料と体温に注意' : '⚠️ 寒波接近'}</div>{/if}
-      {#if ui.toast}<div class="toast">{ui.toast}</div>{/if}
+      {#if ui.toast && !chFx}<div class="toast">{ui.toast}</div>{/if}
     </div>
 
     <div class="bottom" class:withmap={ui.ch >= 2}>
@@ -222,6 +256,62 @@
   .faintfx { background: #fff; }
   .faintfx.go { animation: flash 1.2s ease-out; }
   @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
+
+  /* ---- 章の演出 ---- */
+  .chfx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; animation: chout 5.6s linear forwards; }
+  @keyframes chout { 0%, 88% { opacity: 1; } 100% { opacity: 0; } }
+  .chdim { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, rgba(11, 10, 34, .55), rgba(11, 10, 34, .15) 70%); animation: rise .5s ease-out both; }
+  .chflash { position: absolute; inset: 0; background: #fff; animation: chflash .9s ease-out forwards; }
+  @keyframes chflash { 0% { opacity: .95; } 100% { opacity: 0; } }
+  .chrays {
+    position: absolute; left: 50%; top: 45%; width: 260vmax; height: 260vmax; margin: -130vmax 0 0 -130vmax;
+    background: repeating-conic-gradient(from 0deg, rgba(255, 220, 140, .32) 0 6deg, rgba(255, 220, 140, 0) 6deg 15deg);
+    -webkit-mask: radial-gradient(circle, #000 0, #000 8%, transparent 36%); mask: radial-gradient(circle, #000 0, #000 8%, transparent 36%);
+    animation: chrays 5.6s linear forwards, chraysin .6s ease-out;
+  }
+  .spring .chrays { background: repeating-conic-gradient(from 0deg, rgba(255, 180, 210, .38) 0 6deg, rgba(255, 180, 210, 0) 6deg 15deg); }
+  @keyframes chrays { to { transform: rotate(80deg); } }
+  @keyframes chraysin { from { transform: scale(.2); opacity: 0; } }
+  .chbar { position: absolute; left: 0; right: 0; height: 11vh; background: #0b0a22; animation: chbar 5.6s cubic-bezier(.2, .8, .2, 1) forwards; }
+  .chbar.top { top: 0; transform-origin: top; }
+  .chbar.bot { bottom: 0; transform-origin: bottom; }
+  @keyframes chbar { 0% { transform: scaleY(0); } 8%, 86% { transform: scaleY(1); } 100% { transform: scaleY(0); } }
+  .conf {
+    position: absolute; top: -20px; width: 9px; height: 14px; border-radius: 2px; opacity: 0;
+    animation: conf 3.4s cubic-bezier(.3, .6, .5, 1) forwards; transform: rotate(var(--r)) scale(var(--s));
+  }
+  @keyframes conf {
+    0% { opacity: 1; transform: translate(0, 0) rotate(var(--r)) scale(var(--s)); }
+    100% { opacity: 0; transform: translate(30px, 105vh) rotate(calc(var(--r) + 720deg)) scale(var(--s)); }
+  }
+  .chbox {
+    position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); width: min(92vw, 560px);
+    display: flex; flex-direction: column; align-items: center; gap: 6px; color: #fff; text-align: center;
+  }
+  .chclear {
+    font: 900 clamp(22px, 6vw, 34px)/1.1 var(--font); color: #ffe27a; letter-spacing: .04em;
+    text-shadow: 0 3px 0 #8a3a10, 0 0 22px rgba(255, 180, 60, .9);
+    animation: stamp .55s cubic-bezier(.2, 1.6, .4, 1) both;
+  }
+  @keyframes stamp { from { transform: scale(3.2) rotate(-8deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  .chicon { font-size: clamp(64px, 17vw, 96px); line-height: 1.1; filter: drop-shadow(0 0 20px rgba(255, 255, 255, .8)); animation: chicon .8s .55s cubic-bezier(.2, 1.7, .4, 1) both, bob2 1.4s 1.4s ease-in-out infinite alternate; }
+  @keyframes chicon { from { transform: scale(0) rotate(-180deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes bob2 { to { transform: translateY(-8px) scale(1.05); } }
+  .chnum {
+    font: 900 14px/1 var(--font); letter-spacing: .4em; padding: 6px 8px 6px 14px; border-radius: 99px;
+    background: rgba(255, 138, 58, .95); box-shadow: 0 3px 0 #a8461a; animation: rise .45s .95s ease-out both;
+  }
+  .chname { font: 900 clamp(30px, 9vw, 52px)/1.15 var(--font); letter-spacing: .06em; text-shadow: 0 4px 0 #1a2550, 0 0 26px rgba(120, 200, 255, .9); }
+  .spring .chname { text-shadow: 0 4px 0 #7a2550, 0 0 26px rgba(255, 160, 200, .95); }
+  .chname span { display: inline-block; animation: drop .5s cubic-bezier(.2, 1.6, .4, 1) both; }
+  @keyframes drop { from { transform: translateY(-60px) scale(1.6); opacity: 0; } to { transform: none; opacity: 1; } }
+  .chline { width: 0; height: 3px; border-radius: 3px; background: linear-gradient(90deg, transparent, #ffe27a, transparent); animation: line .6s 1.7s ease-out forwards; }
+  @keyframes line { to { width: 80%; } }
+  .chintro {
+    font: 800 clamp(13px, 3.6vw, 16px)/1.45 var(--font); color: #e6efff; background: rgba(11, 10, 34, .6);
+    padding: 7px 14px; border-radius: 12px; animation: rise .5s 1.9s ease-out both;
+  }
+  @keyframes rise { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
 
   /* ---- HUD ---- */
   .hud {
