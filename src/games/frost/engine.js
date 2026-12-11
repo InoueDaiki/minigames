@@ -3724,6 +3724,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     ui.fuel = Math.round((S.fuel / maxFuel()) * 100); ui.lit = lit(); ui.flv = flv();
     ui.warmth = Math.max(0, Math.round(player.warmth)); ui.hp = Math.ceil(player.hp); ui.hpMax = HP_MAX;
     ui.bag = player.carrier.n; ui.cap = player.carrier.cap;
+    { const c = {}; for (const it of player.carrier.items) c[it.type] = (c[it.type] || 0) + 1; let ch = Object.keys(c).length !== Object.keys(ui.carry || {}).length; if (!ch) for (const k in c) if (ui.carry[k] !== c[k]) { ch = true; break; } if (ch) ui.carry = c; }
     ui.canUnload = player.carrier.n > 0 && !player.dump && !!nearPileArea(player.x, player.z);
     ui.pop = S.pop; ui.beds = beds();
     ui.quest = q ? q.t : `${S.day}日目を生きのびよう（最高 ${S.best}日）`;
