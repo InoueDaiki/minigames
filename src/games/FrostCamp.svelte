@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { createGame, SAVE_KEY, ICON, UNLOCK } from './frost/engine.js';
   const EXTRA = ['iron', 'crystal', 'obsidian', 'gear', 'star'];
+  const ORDER = ['wood', 'coal', 'meat', 'iron', 'crystal', 'obsidian', 'gear', 'star'];
+  const NAME = { wood: '薪', coal: '石炭', meat: '肉', iron: '鉄鉱石', crystal: '氷晶', obsidian: '黒曜石', gear: '歯車', star: '星のかけら' };
 
   let { game } = $props();
 
@@ -9,13 +11,21 @@
   let engine;
   const ui = $state({
     toast: '', day: 1, best: 1, night: false, fuel: 0, lit: false, flv: 1, warmth: 100, hp: 5, hpMax: 5,
-    bag: 0, cap: 8, canUnload: false, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
-    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0, obsidian: 0, gear: 0, star: 0 }, spring: false, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '', chapter: null,
+    bag: 0, cap: 8, carry: {}, canUnload: false, pop: 2, beds: 2, quest: '', qprog: '', qn: 1, qmax: 1, temp: -22, blizz: '', cold: 0,
+    stock: { wood: 0, coal: 0, meat: 0, iron: 0, crystal: 0, obsidian: 0, gear: 0, star: 0 }, spring: false, sled: false, sledOff: false, riding: false, dogs: 0, meat: 0, hungry: false, workers: 0, hit: 0, faint: 0, questDone: 0, area: '', ch: 1, qlabel: '', chapter: null,
   });
   let started = $state(false);
   let hasSave = $state(false);
   let resetArm = $state(false);
   let joyUI = $state(null); // { ox, oy, kx, ky }
+  let bagOpen = $state(false); // リュックの中身パネル
+  const carryList = $derived(ORDER.filter((t) => ui.carry[t] > 0).map((t) => ({ t, n: ui.carry[t] })));
+  function bagKey(e) {
+    if (!started || e.repeat) return;
+    const k = e.key.toLowerCase();
+    if (k === 'e' || k === 'i') { bagOpen = !bagOpen; e.preventDefault(); }
+    else if (k === 'escape' && bagOpen) { bagOpen = false; e.preventDefault(); }
+  }
 
   const make = () => { engine = createGame({ canvas, root, labelsEl, ui, map: () => mapEl }); window.__frost = engine; };
 
@@ -90,6 +100,8 @@
   const hearts = $derived(Array.from({ length: ui.hpMax }, (_, i) => i < ui.hp));
 </script>
 
+<svelte:window onkeydown={bagKey} />
+
 <div class="game" bind:this={root} style="--accent:{game.color}"
   onpointerdown={pdown} onpointermove={pmove} onpointerup={pup} onpointercancel={pup}
   oncontextmenu={(e) => e.preventDefault()}>
@@ -153,7 +165,28 @@
     </div>
 
     <div class="bottom" class:withmap={ui.ch >= 2}>
-      <span class="pill bag">🎒<b>{ui.bag}</b></span>
+      {#if bagOpen}
+        <div class="bagpanel" id="frost-bag" role="dialog" aria-label="手持ちの資材" onpointerdown={(e) => e.stopPropagation()}>
+          <div class="baghead">
+            <span>🎒 手持ちの資材 <b>{ui.bag}</b></span>
+            <button class="bagclose" aria-label="閉じる" onclick={() => (bagOpen = false)}>✕</button>
+          </div>
+          {#if carryList.length}
+            <ul class="baglist">
+              {#each carryList as it (it.t)}<li><span class="bi">{ICON[it.t]}</span><span class="bn">{NAME[it.t]}</span><b>×{it.n}</b></li>{/each}
+            </ul>
+          {:else}
+            <p class="bagempty">なにも持っていない</p>
+          {/if}
+        </div>
+      {/if}
+      <button class="pill bag bagbtn" class:open={bagOpen} aria-expanded={bagOpen} aria-controls="frost-bag" aria-label="手持ちの資材を見る（E）" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { bagOpen = !bagOpen; if (e.detail) e.currentTarget.blur(); }}>🎒<b>{ui.bag}</b></button>
+      {#if ui.riding}
+        <span class="pill sledpill" class:low={ui.meat <= 5}>🛷🐕×<b>{ui.dogs}</b> 🍖<b>{ui.meat}</b></span>
+      {/if}
+      {#if ui.sled}
+        <button class="btn sledbtn" class:off={ui.sledOff} onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.toggleSled(); }}>🛷 {ui.sledOff ? 'オフ' : 'オン'}</button>
+      {/if}
       {#if ui.canUnload}
         <button class="btn dropbtn" onpointerdown={(e) => { e.stopPropagation(); e.preventDefault(); engine.dropAll(); }}>降ろす</button>
       {/if}
@@ -191,6 +224,7 @@
         <li>🪓 木や岩のそばに行くと自動で集める</li>
         <li>🔥 かまどに燃料を運んで、暖かい範囲を守ろう</li>
         <li>🏗️ 光るマスに資材を運ぶと建物が建つ</li>
+        <li>🎒 リュック（キーは E）を押すと手持ちの資材が見られる</li>
         <li>🎒 資材置き場の近くで「降ろす」（キーは Q）を押すと、背中の荷物を置き場に置ける</li>
       </ul>
     </div>
@@ -362,6 +396,30 @@
   }
   .bottom.withmap { right: calc(var(--safe-r) + 124px); }
   .dropbtn { pointer-events: auto; min-height: 34px; padding: 0 14px; font-size: 13px; background: #fff; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
+  .sledbtn { pointer-events: auto; min-height: 34px; padding: 0 12px; font-size: 13px; background: #ffe7b8; color: #2a2440; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
+  .sledbtn.off { background: #c9ced8; color: #555a66; }
+  .sledpill.low b:last-child { color: #ff6a5a; animation: flash .6s ease-in-out infinite alternate; }
+  .bagbtn { pointer-events: auto; border: 0; cursor: pointer; font-family: var(--font); font-weight: 800; box-shadow: 0 3px 0 rgba(15, 13, 43, .35); }
+  .bagbtn.open { background: #ff8a3a; }
+  .bagbtn:focus-visible, .bagclose:focus-visible { outline: 3px solid #ffd27a; outline-offset: 2px; }
+  .bagpanel {
+    flex-basis: 100%; max-width: 260px; pointer-events: auto; background: rgba(255, 250, 235, .96); color: #2a2440;
+    border-radius: 14px; padding: 8px 10px 10px; font: 800 13px/1.3 var(--font); box-shadow: 0 3px 0 rgba(15, 13, 43, .3);
+    animation: bagin .15s ease-out;
+  }
+  @keyframes bagin { from { transform: translateY(8px); opacity: 0; } }
+  .baghead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .baghead b { color: #d0531a; }
+  .bagclose {
+    width: 32px; height: 32px; border: 0; border-radius: 50%; background: rgba(15, 13, 43, .1); color: #2a2440;
+    font: 900 14px/1 var(--font); cursor: pointer;
+  }
+  .baglist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+  .baglist li { display: flex; align-items: center; gap: 5px; background: rgba(15, 13, 43, .06); border-radius: 8px; padding: 4px 7px; }
+  .baglist .bi { font-size: 16px; }
+  .baglist .bn { flex: 1; white-space: nowrap; }
+  .baglist b { color: #d0531a; }
+  .bagempty { margin: 2px 0; color: #6a6580; font-weight: 700; }
   .small { font-size: 12px; }
   .stockpill { white-space: normal; flex-wrap: wrap; padding: 4px 11px; line-height: 1.35; max-width: 100%; }
   .area { font-weight: 800; }
