@@ -1114,6 +1114,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     n.stub.visible = false;
     nodes.push(n);
   }
+  const ROCKFIELDS = []; // 雪原の岩場の中心（ミニマップに出す）
   {
     const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3);
     let tries = 0;
@@ -1156,6 +1157,16 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       const c = Math.floor(rnd() * 9), ca = c * 0.7 + 0.4, cr = 80 + (c % 3) * 18;
       const a = rnd() * TAU, r = Math.sqrt(rnd()) * 13, x = Math.cos(ca) * cr + Math.cos(a) * r, z = Math.sin(ca) * cr + Math.sin(a) * r;
       if (outer(x, z) && !nearArea(x, z, 5) && ok(x, z, 2.6)) addNode('wood', x, z);
+    }
+    // 雪原の岩場: 林と林のあいだに、石の岩をまとめて置く（石材をまとめて掘れる場所）
+    for (let c = 0; c < 9; c += 2) {
+      const ca = c * 0.7 + 0.75, cr = 86 + (c % 4) * 8, cx = Math.cos(ca) * cr, cz = Math.sin(ca) * cr, want = nodes.length + 7;
+      ROCKFIELDS.push({ x: cx, z: cz });
+      tries = 0;
+      while (nodes.length < want && tries++ < 600) {
+        const a = rnd() * TAU, r = Math.sqrt(rnd()) * 9, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+        if (outer(x, z) && !nearArea(x, z, 4) && ok(x, z, 3.1)) addNode('coal', x, z);
+      }
     }
   }
   function deplete(n) {
@@ -3457,6 +3468,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       g.beginPath(); g.moveTo(X(q.dx * (WORLD_R - 1)), Z(q.dz * (WORLD_R - 1))); g.lineTo(X(q.dx * (RIDGE_OUT + 1)), Z(q.dz * (RIDGE_OUT + 1))); g.stroke();
     });
     g.setLineDash([]);
+    if (anyPass()) { g.fillStyle = '#9a9ea8'; for (const f of ROCKFIELDS) { g.beginPath(); g.arc(X(f.x), Z(f.z), 9 * k, 0, TAU); g.fill(); } }
     if (S.found.lake) { g.fillStyle = '#9fd4ea'; g.beginPath(); g.arc(X(AREAS.lake.x), Z(AREAS.lake.z), LAKE_R * k, 0, TAU); g.fill(); }
     if (lit()) { g.fillStyle = 'rgba(255,150,60,.55)'; g.beginPath(); g.arc(X(0), Z(0), heat.cur * k, 0, TAU); g.fill(); }
     g.font = `${Math.round(px * 0.09)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
