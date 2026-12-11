@@ -1059,6 +1059,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     furnace.userData.flame = fl;
     scene.add(furnace);
   }
+  // かまどの大きさ: Lv が上がると主に上へ伸びる（横に広がると資材置き場や強化の台にかぶるため）
+  const setFurnScale = (k = 1) => furnace.scale.set((1 + (flv() - 1) * 0.012) * k, (1 + (flv() - 1) * 0.03) * k, (1 + (flv() - 1) * 0.012) * k);
 
   // 火の粉
   const SPARK_N = 60;
@@ -1072,13 +1074,13 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   function updSparks(dt, on) {
     sparks.visible = on;
     if (!on) return;
-    const s = furnace.scale.x;
+    const s = furnace.scale.x, sy = furnace.scale.y;
     for (let i = 0; i < SPARK_N; i++) {
       const j = i * 3;
       sparkLife[i] -= dt;
       if (sparkLife[i] <= 0) {
         sparkLife[i] = 1.2 + R() * 1.2;
-        sparkPos[j] = (R() - 0.5) * 1.6 * s; sparkPos[j + 1] = 3.2 * s; sparkPos[j + 2] = (R() - 0.5) * 1.6 * s;
+        sparkPos[j] = (R() - 0.5) * 1.6 * s; sparkPos[j + 1] = 3.2 * sy; sparkPos[j + 2] = (R() - 0.5) * 1.6 * s;
       }
       sparkPos[j] += Math.sin(i + sparkLife[i] * 3) * dt * 0.8;
       sparkPos[j + 1] += dt * (2.2 + (i % 4) * 0.4);
@@ -1672,7 +1674,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const pp = { x: p.x, z: p.z };
     if (p.kind === 'furnace') {
       say(`🔥 かまどが Lv${flv()} に！暖かい範囲が広がった`); snd.play('level');
-      popIn(furnace, 1 + (flv() - 1) * 0.07);
+      tween(0.55, (k) => setFurnScale(Math.max(0.01, backOut(k))));
       S.fuel = Math.min(maxFuel(), S.fuel + 40);
       burst(0, 0, 0xffb060, 24, 2);
     } else if (p.kind === 'up') {
@@ -3259,7 +3261,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     updSparks(dt, on);
     const fuelK = Math.min(1, S.fuel / 60);
     const flame = furnace.userData.flame;
-    flame.scale.multiplyScalar(0.6 + 0.4 * fuelK + (flv() - 1) * 0.05);
+    flame.scale.multiplyScalar(0.6 + 0.4 * fuelK + (flv() - 1) * 0.025);
     glowMat.color.copy(coldGlow).lerp(hotGlow, on ? 0.6 + fl * 3 : 0);
     fireLight.intensity = on ? (14 + 26 * nightK) * (1 + fl) * (0.7 + 0.3 * fuelK) : 0;
     fireLight.distance = heat.cur * 2.4 + 6;
@@ -3481,7 +3483,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
 
   function setup() {
     for (const p of pads) if (S.built[p.id] && p.kind !== 'up' && p.kind !== 'furnace') placeBuilding(p, false);
-    furnace.scale.setScalar(1 + (flv() - 1) * 0.07);
+    setFurnScale();
     heat.cur = lit() ? heatR() : 0;
     initPeople();
     rebuildColliders();
