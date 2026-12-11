@@ -220,6 +220,8 @@ const PADS = [
   P('lodge4', 'lodge', -18, 8, [{ wood: 200, coal: 80, iron: 30 }], (s) => s.q >= CH3 + 6),
   P('lodge5', 'lodge', 20, -4, [{ wood: 240, coal: 100, iron: 40, crystal: 5 }], (s) => s.q >= CH3 + 9),
   P('lodge6', 'lodge', 8, 18, [{ wood: 280, coal: 120, iron: 50, crystal: 10 }], (s) => s.q >= CH3 + 9 && flvOf(s) >= 11),
+  // 灯台の旅人(5人)を迎える寝床（第3章までの寝床は 62 で、60人＋5人には足りない）
+  P('lodge7', 'lodge', -13, -15, [{ wood: 300, coal: 130, iron: 55, crystal: 10 }], (s) => s.q >= CH3 + 14),
   P('lighthouse', 'lighthouse', 17, 191, [{ wood: 250, coal: 100, iron: 50 }, { wood: 350, coal: 150, iron: 90, crystal: 20 }, { coal: 300, iron: 80, crystal: 40, flv: 12 }], (s) => s.q >= CH3 + 8),
 ];
 // 既存の建物は第2章で上の段階を追加（鉄とかまど Lv7 以上が要る）
