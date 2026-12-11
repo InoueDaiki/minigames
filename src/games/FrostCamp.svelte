@@ -204,6 +204,11 @@
     animation: bob 1s ease-in-out infinite alternate;
   }
   @keyframes bob { to { margin-top: -6px; } }
+  .labels :global(.lbl.emo) {
+    background: rgba(255, 255, 255, .88); border-radius: 10px; padding: 1px 4px; font-size: 15px; line-height: 1.25;
+    box-shadow: 0 2px 0 rgba(15, 13, 43, .18); animation: emo .25s ease-out;
+  }
+  @keyframes emo { from { scale: .3; opacity: 0; } }
 
   /* ---- 画面効果 ---- */
   .frost {
