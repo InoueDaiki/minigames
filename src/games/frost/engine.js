@@ -137,10 +137,20 @@ const ironUp = (n) => {
   return c;
 };
 const UPS = {
-  coat: { name: '毛皮のコート', icon: '🧥', cost: (n) => ({ wood: 10 * n, meat: 8 * n, ...ironUp(n) }) },
+  coat: { name: '毛皮のコート', icon: '🧥', max: 10, cost: (n) => ({ wood: 10 * n, meat: 8 * n, ...ironUp(n) }) }, // Lv10 で打ち止め（その先はよろい）
   axe: { name: '鋼の斧', icon: '🪓', cost: (n) => ({ wood: 10 * n, coal: 8 * n, ...ironUp(n) }) },
   boots: { name: 'スノーブーツ', icon: '🥾', max: 10, cost: (n) => ({ coal: 6 * n, meat: 6 * n, ...ironUp(n) }) }, // Lv10 で打ち止め（その先は犬ぞり）
+  // コート Lv10 のあとに出てくる。Lv ごとにハート +1。材料が解放される章ごとに上げられる（Lv3 第4章、Lv4 第6章、Lv5 第7章）
+  armor: { name: '鉄のよろい', icon: '🛡️', max: 5, cost: (n) => ARMOR_COST[n - 1] },
 };
+const HP_BASE = 5;
+const ARMOR_COST = [
+  { wood: 120, meat: 60, iron: 30 },
+  { wood: 200, meat: 90, iron: 50, crystal: 15 },
+  { wood: 300, meat: 120, iron: 70, crystal: 25, obsidian: 15 },
+  { wood: 400, meat: 150, iron: 90, crystal: 35, obsidian: 25, gear: 15 },
+  { wood: 500, meat: 180, iron: 110, crystal: 45, obsidian: 35, gear: 25, star: 12 },
+];
 const MAX_UP = 26;
 const upMax = (k) => UPS[k].max || MAX_UP;
 // 犬ぞり（第3章〜）: 犬小屋の Lv = つなげる犬の数。犬は各地方で見つけて連れ帰る
@@ -202,6 +212,7 @@ const PADS = [
   P('up_coat', 'up', 13.6, 2.2, null, (s) => s.built.workshop > 0, { up: 'coat' }),
   P('up_axe', 'up', 13.6, -0.6, null, (s) => s.built.workshop > 0, { up: 'axe' }),
   P('up_boots', 'up', 13.6, -3.4, null, (s) => s.built.workshop > 0, { up: 'boots' }),
+  P('up_armor', 'up', 13.6, 5.0, null, (s) => s.built.workshop > 0 && (s.built.up_coat || 0) >= UPS.coat.max, { up: 'armor' }),
   P('tent4', 'tent', -5, -8, [{ wood: 45, coal: 10 }], (s) => s.q >= 12 && flvOf(s) >= 3),
   P('tent5', 'tent', 2.5, 10.5, [{ wood: 55, coal: 15 }], (s) => s.q >= 12 && flvOf(s) >= 3),
   P('heater2', 'heater', -21, 16, [{ wood: 30, coal: 15 }], (s) => flvOf(s) >= 3),
@@ -379,7 +390,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     // 犬ぞり: 連れ帰った犬（id → 1）、🛷 をオフにしているか
     dogs: {}, sledOff: false,
   });
-  let bootRefund = null; // ブーツ Lv11 以上だった古いセーブに返した材料
+  let upRefund = null; // 打ち止めより上の Lv だった古いセーブに返した装備と材料
   const load = () => {
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY));
@@ -388,17 +399,18 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
         // 古いセーブ: 白熊の記録と見た章を新しい形へ
         if (o.k_bear == null) { o.k_bear = o.bearKills || 0; o.d_bear = o.bearDay || 0; }
         o.chSeen = Math.max(o.chSeen || 1, o.ch3 ? 3 : o.ch2 ? 2 : 1);
-        // ブーツは Lv10 で打ち止めになった: Lv11 以上に払った材料を資材置き場へ返す
-        const bl = o.built.up_boots || 0, bmax = UPS.boots.max;
-        if (bl >= bmax) {
+        // ブーツとコートは Lv10 で打ち止めになった: Lv11 以上に払った材料を資材置き場へ返す
+        o.built = { ...o.built }; o.paid = { ...o.paid }; o.stock = { ...o.stock };
+        for (const k of ['boots', 'coat']) {
+          const id = 'up_' + k, bl = o.built[id] || 0, bmax = UPS[k].max;
+          if (bl < bmax) continue;
           const back = {};
           const addC = (c) => { for (const t of TYPES) if (c[t]) back[t] = (back[t] || 0) + c[t]; };
-          for (let n = bmax + 1; n <= bl; n++) addC(UPS.boots.cost(n));
-          if (o.paid.up_boots) { addC(o.paid.up_boots); delete o.paid.up_boots; }
-          o.built.up_boots = bmax;
-          o.stock = { ...o.stock };
+          for (let n = bmax + 1; n <= bl; n++) addC(UPS[k].cost(n));
+          if (o.paid[id]) { addC(o.paid[id]); delete o.paid[id]; }
+          o.built[id] = bmax;
           for (const t in back) o.stock[t] = (o.stock[t] || 0) + back[t];
-          if (Object.keys(back).length) bootRefund = back;
+          if (Object.keys(back).length) (upRefund ||= []).push([k, back]);
         }
         return o;
       }
@@ -1232,7 +1244,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   }
   const ROCKFIELDS = []; // 雪原の岩場の中心（ミニマップに出す）
   {
-    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
+    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
     let tries = 0;
     while (nodes.filter((n) => n.type === 'coal').length < 14 && tries++ < 2000) {
       const a = rnd() * TAU, r = 3 + rnd() * 9, x = COAL.x + Math.cos(a) * r, z = COAL.z + Math.sin(a) * r;
@@ -1543,7 +1555,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   {
     // ---- 第3章: 氷河の洞窟の氷晶と、凍った海の釣り穴 ----
     let tries = 0;
-    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
+    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
     const C = AREAS.cave, clear = (x, z, g) => extraCol.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + g);
     while (nodes.filter((n) => n.type === 'crystal').length < 12 && tries++ < 3000) {
       const a = rnd() * TAU, r = 2 + rnd() * 9, x = C.x + 4 + Math.cos(a) * r, z = C.z + Math.sin(a) * r;
@@ -1796,7 +1808,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (p.kind === 'landmark') return LANDMARKS[p.lm].names[Math.min(lv, 1)];
     if (p.kind === 'lighthouse') return ['', '🏮 灯台の土台', '🏮 灯台の塔', '🏮 灯台に火をともす'][lv + 1];
     if (p.title) return `${KIND[p.kind].icon} ${p.title}`;
-    if (p.kind === 'up') return `${UPS[p.up].icon} ${UPS[p.up].name} Lv${lv + 1}`;
+    if (p.kind === 'up') return `${UPS[p.up].icon} ${UPS[p.up].name} ${lv ? `Lv${lv}→${lv + 1}` : `Lv${lv + 1}`}`;
     if (p.kind === 'kennel') return lv ? `🛷 犬ぞり Lv${lv + 1}（犬 ${Math.min(dogCount(), lv + 1)}/${lv + 1}）` : '🛷 犬ぞりを作る';
     if (p.kind === 'furnace') return `🔥 かまど強化 Lv${flv() + 1}`;
     if (p.kind === 'pass') return `🏔️ ${PASSES[p.pass].name}の雪をどかす`;
@@ -1821,7 +1833,12 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       S.fuel = Math.min(maxFuel(), S.fuel + 40);
       burst(0, 0, 0xffb060, 24, 2);
     } else if (p.kind === 'up') {
-      say(lv >= upMax(p.up) && p.up === 'boots' ? '🥾 スノーブーツが最大 Lv10 に！この先は犬ぞりで速くなろう（第3章〜）' : `${UPS[p.up].icon} ${UPS[p.up].name} が Lv${lv} になった！`, 3.5); snd.play('level');
+      const top = lv >= upMax(p.up);
+      if (p.up === 'armor') player.hp = Math.min(hpMax(), player.hp + 1);
+      say(top && p.up === 'boots' ? '🥾 スノーブーツが最大 Lv10 に！この先は犬ぞりで速くなろう（第3章〜）'
+        : top && p.up === 'coat' ? '🧥 毛皮のコートが最大 Lv10 に！次は工房の🛡️鉄のよろいでハートを増やそう'
+        : p.up === 'armor' ? `🛡️ 鉄のよろいが Lv${lv} に！ハートが ${hpMax()} 個になった${top ? '（最大）' : ''}`
+        : `${UPS[p.up].icon} ${UPS[p.up].name} が Lv${lv} になった！`, 3.5); snd.play('level');
       burst(p.x, p.z, 0xffe27a, 16);
     } else {
       if (lv === 1) placeBuilding(p, true);
@@ -2082,7 +2099,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   const pl = makePerson(0x2f6fd6, 0xc23b3b, true);
   scene.add(pl.g);
   const player = { x: 0, z: 4, face: Math.PI, moving: false, warmth: 100, hp: 5, swingCd: 0, depCd: 0, p: pl, carrier: new Carrier(pl.g, Infinity), hurt: 0 }; // プレイヤーは無制限に背負える
-  const HP_MAX = 5;
+  const hpMax = () => HP_BASE + up('armor');
+  player.hp = hpMax();
   const keys = new Set();
   const joy = { x: 0, z: 0 };
 
@@ -3113,7 +3131,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     { t: '西の峠をひらいて近道をつくろう', done: () => S.built.pass_w > 0, target: padT('pass_w') },
     { grp: 'caravan', t: '湖の向こうの遭難キャラバンを助けよう', prog: () => [4 - S.caravan, 4], done: () => S.caravan <= 0, target: () => (freeBeds() > 0 || people.some((o) => o.state === 'follow') ? wildT_() : nearestOf(pads.filter((p) => (p.kind === 'tent' || p.kind === 'lodge' || p.kind === 'manor') && padActive(p)).map(padPos))) },
     { t: '南東の雪原にあるという温泉を見つけよう', done: () => !!S.found.spring, target: () => AREAS.spring },
-    { t: '工房で装備のどれかを Lv7 にしよう', done: () => Object.keys(UPS).some((k) => up(k) >= 7), target: () => nearestOf(pads.filter((p) => p.kind === 'up' && padActive(p)).map(padPos)) },
+    { t: '工房で装備のどれかを Lv7 にしよう', prog: () => [Math.min(7, Math.max(...Object.keys(UPS).map(up))), 7], done: () => Object.keys(UPS).some((k) => up(k) >= 7), target: () => nearestOf(pads.filter((p) => p.kind === 'up' && padActive(p)).map(padPos)) },
     { t: 'かまどを Lv8 に強化しよう', done: () => flv() >= 8, target: padT('furnace') },
     { t: '夜、巣に現れる白い大狼をたおそう', done: () => S.bossKills >= 1, target: () => wolves.find((o) => o.kind === 'boss') || AREAS.den },
     { t: '村を40人にしよう', prog: () => [Math.min(40, S.pop), 40], done: () => S.pop >= 40, target: () => (freeBeds() > 0 ? wildT_() : nearestOf(pads.filter((p) => (p.kind === 'tent' || p.kind === 'lodge' || p.kind === 'manor') && padActive(p)).map(padPos))) },
@@ -3130,7 +3148,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     { t: 'かまどを Lv11 に強化しよう', done: () => flv() >= 11, target: padT('furnace') },
     { grp: 'wreck', t: '氷に閉ざされた難破船の人たちを助けよう', prog: () => [6 - S.wreck, 6], done: () => S.wreck <= 0, target: () => groupT() },
     { t: '岬に灯台の土台を築こう', done: () => (S.built.lighthouse || 0) >= 1, target: padT('lighthouse') },
-    { t: '工房で装備のどれかを Lv11 にしよう', done: () => Object.keys(UPS).some((k) => up(k) >= 11), target: () => nearestOf(pads.filter((p) => p.kind === 'up' && padActive(p)).map(padPos)) },
+    { t: '工房で装備のどれかを Lv11 にしよう', prog: () => [Math.min(11, Math.max(...Object.keys(UPS).map(up))), 11], done: () => Object.keys(UPS).some((k) => up(k) >= 11), target: () => nearestOf(pads.filter((p) => p.kind === 'up' && padActive(p)).map(padPos)) },
     { t: '海岸をうろつく白熊をたおそう', done: () => (S.k_bear || 0) >= 1, target: () => wolves.find((o) => o.bid === 'bear') || BEAR_HOME },
     { t: '灯台の塔を建てよう', done: () => (S.built.lighthouse || 0) >= 2, target: padT('lighthouse') },
     { t: '村を60人にしよう', prog: () => [Math.min(60, S.pop), 60], done: () => S.pop >= 60, target: () => (freeBeds() > 0 ? wildT_() : nearestOf(pads.filter((p) => (p.kind === 'tent' || p.kind === 'lodge' || p.kind === 'manor') && padActive(p)).map(padPos))) },
@@ -3149,7 +3167,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   function chapterQuests() {
     const qB = (t, id, lv = 1) => ({ t, done: () => (S.built[id] || 0) >= lv, target: padT(id) });
     const qF = (lv) => ({ t: lv >= FURN_MAX ? `かまどを最大 Lv${lv} にしよう` : `かまどを Lv${lv} に強化しよう`, done: () => flv() >= lv, target: padT('furnace') });
-    const qU = (lv) => ({ t: `工房で装備のどれかを Lv${lv} にしよう`, done: () => Object.keys(UPS).some((k) => up(k) >= lv), target: () => nearestOf(pads.filter((p) => p.kind === 'up' && padActive(p)).map(padPos)) });
+    const qU = (lv) => ({ t: `工房で装備のどれかを Lv${lv} にしよう`, prog: () => [Math.min(lv, Math.max(...Object.keys(UPS).map(up))), lv], done: () => Object.keys(UPS).some((k) => up(k) >= lv), target: () => nearestOf(pads.filter((p) => p.kind === 'up' && padActive(p)).map(padPos)) });
     const qFind = (t, key) => ({ t, done: () => !!S.found[key], target: () => findT(key) });
     const qIn = (t, res, node, n, area) => ({
       t, prog: () => [Math.min(n, S[IN_KEY[res]]), n], done: () => S[IN_KEY[res]] >= n,
@@ -3233,7 +3251,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const op = zoneOf(player.x, player.z) === 2 ? nearestOf(pads.filter((p) => p.kind === 'outpost' && S.built[p.id])) : null, atOp = !!op;
     if (atOp) { player.x = op.x; player.z = op.z + 2.2; } else { player.x = 0; player.z = 3.2; }
     player.vx = player.vz = 0;
-    player.warmth = 70; player.hp = HP_MAX;
+    player.warmth = 70; player.hp = hpMax();
     ui.faint++;
     snd.play('faint');
     say(atOp ? why.replace('かまどのそば', op.title || '前哨キャンプ') : why, 3.5);
@@ -3378,7 +3396,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const warm = inHeat(player.x, player.z);
     if (warm) {
       player.warmth = Math.min(100, player.warmth + 30 * dt);
-      player.hp = Math.min(HP_MAX, player.hp + 0.5 * dt);
+      player.hp = Math.min(hpMax(), player.hp + 0.5 * dt);
     } else {
       const shelter = Math.hypot(player.x, player.z) < 9 && !S.everLit ? 0.45 : 1;
       const ar = areaAt(player.x, player.z), wild = zoneOf(player.x, player.z) === 2 ? (ar ? AREAS[ar].cold : 1.25) : 1;
@@ -3901,7 +3919,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const q = QUESTS[S.q];
     ui.day = S.day; ui.best = S.best; ui.night = night;
     ui.fuel = Math.round((S.fuel / maxFuel()) * 100); ui.lit = lit(); ui.flv = flv();
-    ui.warmth = Math.max(0, Math.round(player.warmth)); ui.hp = Math.ceil(player.hp); ui.hpMax = HP_MAX;
+    ui.warmth = Math.max(0, Math.round(player.warmth)); ui.hp = Math.ceil(player.hp); ui.hpMax = hpMax();
     ui.bag = player.carrier.n; ui.cap = player.carrier.cap;
     { const c = {}; for (const it of player.carrier.items) c[it.type] = (c[it.type] || 0) + 1; let ch = Object.keys(c).length !== Object.keys(ui.carry || {}).length; if (!ch) for (const k in c) if (ui.carry[k] !== c[k]) { ch = true; break; } if (ch) ui.carry = c; }
     ui.canUnload = player.carrier.n > 0 && !player.dump && (!!nearPileArea(player.x, player.z) || nearCart(player.x, player.z));
@@ -3983,10 +4001,12 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       const c = chOf(S.q);
       const newCh = c >= 2 && S.q < QUESTS.length && (S.chSeen || 1) < c;
       if (newCh) { S.chSeen = c; S.ch2 = true; if (c >= 3) S.ch3 = true; save(); wait(0.4, () => chapterFx(c, 0)); }
-      if (bootRefund) {
-        const txt = TYPES.filter((t) => bootRefund[t]).map((t) => `${ICON[t]}${bootRefund[t]}`).join(' ');
-        bootRefund = null; save();
-        wait(newCh ? 5 : 1, () => say(`🥾 スノーブーツは Lv10 が最大になりました。払った材料を資材置き場に返しました（${txt}）`, 6));
+      if (upRefund) {
+        const list = upRefund; upRefund = null; save();
+        list.forEach(([k, back], i) => {
+          const txt = TYPES.filter((t) => back[t]).map((t) => `${ICON[t]}${back[t]}`).join(' ');
+          wait((newCh ? 5 : 1) + i * 6.5, () => say(`${UPS[k].icon} ${UPS[k].name}は Lv10 が最大になりました。払った材料を資材置き場に返しました（${txt}）`, 6));
+        });
       }
     },
     setJoy(x, z) { joy.x = x; joy.z = z; },
