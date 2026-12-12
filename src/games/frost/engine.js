@@ -428,7 +428,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     return fresh();
   };
   let S = load();
-  const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch {} };
+  let carryNow = null; // 背負っている荷を種類ごとに数える（プレイヤーができてから入る）
+  const save = () => { if (carryNow) S.carry = carryNow(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch {} };
   const flv = () => flvOf(S);
   const heatR = () => FURN[flv()].r;
   const maxFuel = () => FURN[flv()].max;
@@ -2149,6 +2150,9 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   const player = { x: 0, z: 4, face: Math.PI, moving: false, warmth: 100, hp: 5, swingCd: 0, depCd: 0, p: pl, carrier: new Carrier(pl.g, Infinity), hurt: 0 }; // プレイヤーは無制限に背負える
   const hpMax = () => HP_BASE + up('armor');
   player.hp = hpMax();
+  // 背負っていた荷はセーブに残し、次に開いたときに背負い直す（古いセーブには carry がない）
+  carryNow = () => { const c = {}; for (const it of player.carrier.items) c[it.type] = (c[it.type] || 0) + 1; return c; };
+  if (S.carry) for (const t in S.carry) if (TYPES.includes(t)) for (let i = 0; i < Math.min(S.carry[t] | 0, 999); i++) player.carrier.add(t);
   const keys = new Set();
   const joy = { x: 0, z: 0 };
 
@@ -4063,6 +4067,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   addEventListener('keydown', kd); addEventListener('keyup', ku);
   const vis = () => { if (document.hidden) save(); snd.suspend(document.hidden); };
   document.addEventListener('visibilitychange', vis);
+  addEventListener('pagehide', save);
 
   function setup() {
     for (const p of pads) if (S.built[p.id] && p.kind !== 'up' && p.kind !== 'furnace') placeBuilding(p, false);
@@ -4104,6 +4109,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       snd.destroy();
       removeEventListener('resize', resize); removeEventListener('keydown', kd); removeEventListener('keyup', ku);
       document.removeEventListener('visibilitychange', vis);
+      removeEventListener('pagehide', save);
       for (const L of [...labels]) L.kill();
       scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
       renderer.dispose();
