@@ -1637,6 +1637,16 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   // 尾根をまたぐ移動は峠を経由する（次に向かう地点を返す）
   function waypoint(o, tx, tz) {
     const a = zoneOf(o.x, o.z), b = zoneOf(tx, tz);
+    if (a === 2 && b === 2) {
+      // 雪原どうし: まっすぐ行くと尾根をかすめる（尾根のふちで押し戻されて進めない）なら、尾根の外側をまわる
+      const ro = Math.hypot(o.x, o.z), dx = tx - o.x, dz = tz - o.z, L2 = dx * dx + dz * dz || 1;
+      const k = Math.max(0, Math.min(1, -(o.x * dx + o.z * dz) / L2));
+      if (Math.hypot(o.x + dx * k, o.z + dz * k) >= Math.min(RIDGE_OUT + 0.5, Math.hypot(tx, tz) - 0.2)) return null;
+      if (ro < RIDGE_OUT + 0.5) return { x: o.x / ro * (RIDGE_OUT + 3), z: o.z / ro * (RIDGE_OUT + 3) }; // 尾根のふち: まず雪原側へ出る
+      const ao = Math.atan2(o.z, o.x), df = ((Math.atan2(tz, tx) - ao + Math.PI) % TAU + TAU) % TAU - Math.PI;
+      const a2 = ao + Math.sign(df) * Math.min(Math.abs(df), 0.3), r2 = Math.max(RIDGE_OUT + 4, Math.min(ro, Math.hypot(tx, tz)));
+      return { x: Math.cos(a2) * r2, z: Math.sin(a2) * r2 };
+    }
     if (a === b && a !== 1) return null;
     const open = PASSES.filter((_, i) => passOpen(i));
     if (!open.length) return null;
@@ -1679,12 +1689,31 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     return Math.hypot(o.x - i.x, o.z - i.z) > 1.5 ? i : rOut(rb);
   }
   // 峠・裂け目を経由して歩く。着いたら true
+  //  働き手には見張りがつく: 目的地へ近づかないまま STUCK_WALK m 歩くか STUCK_T 秒たったら（道の判定の不具合で行ったり来たり・
+  //  壁に引っかかる等）、目的地まで「近道」して着いたことにする。経路探索に何か不具合があっても、仕事（資材運び）は止まらない
+  const STUCK_T = 25, STUCK_WALK = 90, stuckLog = [], delivered = {}; // delivered: 働き場ごとに運んだ数（確認用）
   function go(o, tx, tz, speed, dt, stop = 0.15) {
     const s = southWay(o, tx, tz);
     const w = waypoint(o, s ? s.x : tx, s ? s.z : tz) || s;
-    if (!w) return moveTo(o, tx, tz, speed, dt, stop);
-    moveTo(o, w.x, w.z, speed, dt, 0.3);
-    return false;
+    const ox = o.x, oz = o.z;
+    const arrived = w ? (moveTo(o, w.x, w.z, speed, dt, 0.3), false) : moveTo(o, tx, tz, speed, dt, stop);
+    if (!o.job || arrived) { o.stuck = null; return arrived; }
+    const d = Math.hypot(tx - o.x, tz - o.z);
+    // 別の目的地になった・しばらく歩いていなかった（掘っていた等）なら、見張りをやり直す
+    const now = S.day * DAY_LEN + S.time;
+    let k = o.stuck;
+    if (!k || Math.hypot(k.tx - tx, k.tz - tz) > 2 || now - k.at > 0.5) k = o.stuck = { tx, tz, best: d, t: 0, walk: 0 };
+    k.at = now;
+    if (d < k.best - 0.5) { k.best = d; k.t = 0; k.walk = 0; } else { k.t += dt; k.walk += Math.hypot(o.x - ox, o.z - oz); }
+    if (k.t < STUCK_T && k.walk < STUCK_WALK) return false;
+    // 近道: 目的地へ移す
+    o.stuck = null;
+    stuckLog.push({ kind: o.job.kind, pad: o.job.pad.id, task: o.task, from: [Math.round(o.x), Math.round(o.z)], to: [Math.round(tx), Math.round(tz)], day: S.day, time: Math.round(S.time) });
+    if (stuckLog.length > 50) stuckLog.shift();
+    if (o.g.visible) burst(o.x, o.z, 0xffffff, 8, 0.5);
+    o.x = tx; o.z = tz; o.moving = false;
+    pushOut(o, 0.35);
+    return true;
   }
   const angLerp = (a, b, k) => { let d = ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI; return a + d * k; };
   // 目的地へ歩く。着いたら true
@@ -1696,6 +1725,12 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     o.face = angLerp(o.face, Math.atan2(dx, dz), Math.min(1, dt * 12));
     o.moving = true;
     pushOut(o, 0.35);
+    // 働き手: 建物や岩に正面からぶつかって進めないときは、横へよけて回り込む
+    if (o.job && st > 1e-3 && d - Math.hypot(tx - o.x, tz - o.z) < st * 0.25) {
+      const sd = o.side || (o.side = R() < 0.5 ? 1 : -1);
+      o.x += (-dz / d) * st * sd; o.z += (dx / d) * st * sd;
+      pushOut(o, 0.35);
+    }
     return false;
   }
   const faceTo = (o, x, z, dt) => { o.face = angLerp(o.face, Math.atan2(x - o.x, z - o.z), Math.min(1, dt * 12)); };
@@ -2223,16 +2258,30 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     for (const k of JOBS) for (const p of pads) if (p.kind === k) for (let i = 0; i < padLevel(p) + (k === 'ironmine' && padLevel(p) && cartLv() >= 3 ? 1 : 0); i++) slots.push({ kind: k, pad: p, i });
     return slots;
   }
+  // 仲間が足りないときも、どの働き場にもまず1人ずつ入る（村を出た働き場ほど後回しで 0 人、にならないように）
   function assignJobs() {
     if (!lit()) return;
-    const slots = jobSlots();
+    const slots = jobSlots().sort((a, b) => a.i - b.i); // 1人目の枠を全部 → 2人目の枠を全部 → …
     const workers = people.filter((o) => o.job);
+    const has = (s) => workers.find((w) => w.job.pad === s.pad && w.job.i === s.i);
     for (const s of slots) {
-      if (workers.some((w) => w.job.pad === s.pad && w.job.i === s.i)) continue;
-      const o = people.find((o) => o.state === 'idle' && !o.job);
+      if (has(s)) continue;
+      let o = people.find((o) => o.state === 'idle' && !o.job);
+      if (!o && s.i === 0) {
+        // 暇な人がいない: 2人目以降で働いている人を、まだ誰もいない働き場へ回す
+        for (let j = slots.length - 1; j >= 0 && !o; j--) {
+          const w = slots[j].i > 0 && has(slots[j]);
+          if (w && w.state === 'work') o = w;
+        }
+        if (!o) break;
+        if (o.node) { o.node.res = null; o.node = null; }
+        o.job = s; o.task = o.carrier.n && JOB_RES[s.kind] ? 'return' : ''; o.t = 0; o.stuck = null; o.g.visible = true;
+        continue;
+      }
       if (!o) break;
       endIdle(o);
       o.job = s; o.state = 'work'; o.task = ''; o.t = 0;
+      workers.push(o);
     }
   }
 
@@ -2784,7 +2833,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       } else if (o.task === 'drop') {
         o.t -= dt;
         if (viaCart) { const r = cartRoom() ? railAt(CART_DOCK) : CART_DROP; faceTo(o, r.x, r.z, dt); } else faceTo(o, PILE[type].x, PILE[type].z, dt);
-        if (o.t <= 0) { const it = o.carrier.take(() => true); if (it) { (viaCart ? toCart : toPile)(it); o.t = 0.12; } else o.task = ''; }
+        if (o.t <= 0) { const it = o.carrier.take(() => true); if (it) { (viaCart ? toCart : toPile)(it); delivered[o.job.pad.id] = (delivered[o.job.pad.id] || 0) + 1; o.t = 0.12; } else o.task = ''; }
       } else {
         let n = o.node;
         if (!n || n.amt <= 0) {
@@ -2981,8 +3030,9 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       if (o.kind === 'beast') {
         // 地方のボス: 昼も夜も縄張りをうろつき、入ってきた者を襲う（火のそばには来ない）
         const B = BOSSES[o.bid];
+        // 働き場の仲間は襲わない（ボスは何度でも戻ってくるので、縄張りの働き場がずっと止まってしまう）
         let tgt = null, bd = 15;
-        for (const c of [player, ...people.filter((p) => (p.state === 'work' || p.state === 'follow') && p.g.visible)]) {
+        for (const c of [player, ...people.filter((p) => p.state === 'follow' && p.g.visible)]) {
           if ((c === player && player.down) || inHeat(c.x, c.z) || Math.hypot(c.x - o.home.x, c.z - o.home.z) > 26) continue;
           const d = Math.hypot(c.x - o.x, c.z - o.z);
           if (d < bd) { bd = d; tgt = c; }
@@ -4013,7 +4063,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     dropAll,
     toggleSled,
     audio: snd,
-    debug: { S, player, people, wolves, pads, nodes, setTime: (v) => (S.time = v), blizzard: () => { blizz = 50; }, finish: (id) => completePad(padById[id]), quests: QUESTS, REG, beds: () => beds(), ribbons, chapter: chapterFx, dogs: DOGS, sled: () => ({ riding, hungry, spK: player.spK, n: hitched() }), step: (dt) => update(dt), padTitle: (id) => padTitle(padById[id]), padActive: (id) => padActive(padById[id]) },
+    debug: { S, player, people, wolves, pads, nodes, setTime: (v) => (S.time = v), blizzard: () => { blizz = 50; }, finish: (id) => completePad(padById[id]), quests: QUESTS, REG, beds: () => beds(), ribbons, chapter: chapterFx, dogs: DOGS, sled: () => ({ riding, hungry, spK: player.spK, n: hitched() }), step: (dt) => update(dt), padTitle: (id) => padTitle(padById[id]), padActive: (id) => padActive(padById[id]), delivered, stuckLog, pushOut: (q) => pushOut(q, 0.35) },
     destroy(wipe) {
       if (wipe) { try { localStorage.removeItem(SAVE_KEY); } catch {} } else save();
       cancelAnimationFrame(raf);
