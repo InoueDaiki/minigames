@@ -200,6 +200,14 @@ export function createAudio() {
     calm() { // 寒波を乗りこえた
       arp([62, 69, 74, 77, 81], 0.1, 0.12, 'triangle');
     },
+    boom() { // ダイナマイトの爆発
+      tone({ f: 120, f2: 30, dur: 1.1, vol: 0.6 });
+      noise({ dur: 1.3, vol: 0.7, type: 'lowpass', f: 2400, f2: 90, a: 0.004 });
+      noise({ dur: 0.25, vol: 0.4, type: 'highpass', f: 1800, a: 0.002 });
+    },
+    fuse() { // 導火線がパチパチ
+      for (let i = 0; i < 10; i++) noise({ t: ctx.currentTime + i * 0.14 + Math.random() * 0.05, dur: 0.02, vol: 0.18, type: 'highpass', f: 3500 });
+    },
     drop() { // 荷物を降ろす
       noise({ dur: 0.12, vol: 0.35, type: 'lowpass', f: 500 });
       tone({ f: 120, f2: 70, dur: 0.12, vol: 0.3 });
