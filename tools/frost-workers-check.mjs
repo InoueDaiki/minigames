@@ -42,9 +42,6 @@ async function run(ch, lvl) {
       try { ok = !p.gate || p.gate(s); } catch {}
       if (ok) s.built[p.id] = p.kind === 'up' ? 1 : lvl === 1 ? 1 : p.levels.length;
     }
-    // ボス: Lv最大では生きたまま（仲間のよろい Lv5 で働き場が回るか）、それ以外は今日たおしたことにする
-    if (lvl === 'max') { if (s.built.up_guard) s.built.up_guard = 5; }
-    else for (const b of ['bear', 'boar', 'elk', 'golem', 'fox', 'yeti', 'warden', 'king']) { s['k_' + b] = 1; s['d_' + b] = s.day; }
     // 'few': 建物は Lv最大、仲間は働き場の数だけ（足りないときも、どの働き場にも1人は入るか）
     if (lvl === 'few') s.pop = d.pads.filter((p) => s.built[p.id] && ['stoker', 'lumber', 'mine', 'ironmine', 'quarry', 'obsmine', 'gearworks', 'starhut', 'hunter'].includes(p.kind)).length;
     for (const t of ['wood', 'coal', 'meat', 'iron', 'crystal', 'obsidian', 'gear', 'star']) s.stock[t] = 50;
