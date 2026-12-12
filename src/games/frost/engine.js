@@ -142,7 +142,18 @@ const UPS = {
   boots: { name: 'スノーブーツ', icon: '🥾', max: 10, cost: (n) => ({ coal: 6 * n, meat: 6 * n, ...ironUp(n) }) }, // Lv10 で打ち止め（その先は犬ぞり）
   // コート Lv10 のあとに出てくる。Lv ごとにハート +1。材料が解放される章ごとに上げられる（Lv3 第4章、Lv4 第6章、Lv5 第7章）
   armor: { name: '鉄のよろい', icon: '🛡️', max: 5, cost: (n) => ARMOR_COST[n - 1] },
+  // 働き場の仲間の装備（第3章〜）。オオカミやボスに襲われても、防いだり、すぐ起きたり、荷を落とさなかったりする
+  guard: { name: '仲間のよろい', icon: '🪖', max: 5, cost: (n) => GUARD_COST[n - 1] },
 };
+const GUARD_COST = [
+  { wood: 80, meat: 40, iron: 20 },
+  { wood: 150, meat: 70, iron: 40, crystal: 10 },
+  { wood: 220, meat: 100, iron: 60, crystal: 20, obsidian: 10 },
+  { wood: 300, meat: 130, iron: 80, crystal: 30, obsidian: 20, gear: 10 },
+  { wood: 400, meat: 160, iron: 100, crystal: 40, obsidian: 30, gear: 20, star: 10 },
+];
+// 仲間のよろい Lv ごと: 攻撃を防ぐ確率、気絶している秒数、Lv3 から気絶しても荷を落とさない
+const guardBlock = (lv) => 0.15 * lv, guardStun = (lv) => 6 - 0.8 * lv, guardKeep = (lv) => lv >= 3;
 const HP_BASE = 5;
 const ARMOR_COST = [
   { wood: 120, meat: 60, iron: 30 },
@@ -213,6 +224,7 @@ const PADS = [
   P('up_axe', 'up', 13.6, -0.6, null, (s) => s.built.workshop > 0, { up: 'axe' }),
   P('up_boots', 'up', 13.6, -3.4, null, (s) => s.built.workshop > 0, { up: 'boots' }),
   P('up_armor', 'up', 13.6, 5.0, null, (s) => s.built.workshop > 0 && (s.built.up_coat || 0) >= UPS.coat.max, { up: 'armor' }),
+  P('up_guard', 'up', 13.6, 7.8, null, (s) => s.built.workshop > 0 && s.q >= CH3, { up: 'guard' }),
   P('tent4', 'tent', -5, -8, [{ wood: 45, coal: 10 }], (s) => s.q >= 12 && flvOf(s) >= 3),
   P('tent5', 'tent', 2.5, 10.5, [{ wood: 55, coal: 15 }], (s) => s.q >= 12 && flvOf(s) >= 3),
   P('heater2', 'heater', -21, 16, [{ wood: 30, coal: 15 }], (s) => flvOf(s) >= 3),
@@ -1244,7 +1256,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   }
   const ROCKFIELDS = []; // 雪原の岩場の中心（ミニマップに出す）
   {
-    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
+    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || p.id === 'up_guard' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
     let tries = 0;
     while (nodes.filter((n) => n.type === 'coal').length < 14 && tries++ < 2000) {
       const a = rnd() * TAU, r = 3 + rnd() * 9, x = COAL.x + Math.cos(a) * r, z = COAL.z + Math.sin(a) * r;
@@ -1555,7 +1567,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   {
     // ---- 第3章: 氷河の洞窟の氷晶と、凍った海の釣り穴 ----
     let tries = 0;
-    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
+    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || p.id === 'up_guard' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
     const C = AREAS.cave, clear = (x, z, g) => extraCol.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + g);
     while (nodes.filter((n) => n.type === 'crystal').length < 12 && tries++ < 3000) {
       const a = rnd() * TAU, r = 2 + rnd() * 9, x = C.x + 4 + Math.cos(a) * r, z = C.z + Math.sin(a) * r;
@@ -1873,6 +1885,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       say(top && p.up === 'boots' ? '🥾 スノーブーツが最大 Lv10 に！この先は犬ぞりで速くなろう（第3章〜）'
         : top && p.up === 'coat' ? '🧥 毛皮のコートが最大 Lv10 に！次は工房の🛡️鉄のよろいでハートを増やそう'
         : p.up === 'armor' ? `🛡️ 鉄のよろいが Lv${lv} に！ハートが ${hpMax()} 個になった${top ? '（最大）' : ''}`
+        : p.up === 'guard' ? `🪖 仲間のよろいが Lv${lv} に！働く仲間が襲われても ${Math.round(guardBlock(lv) * 100)}% 防ぐ${guardKeep(lv) ? '・荷を落とさない' : ''}${top ? '（最大）' : ''}`
         : `${UPS[p.up].icon} ${UPS[p.up].name} が Lv${lv} になった！`, 3.5); snd.play('level');
       burst(p.x, p.z, 0xffe27a, 16);
     } else {
@@ -2794,7 +2807,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       if (lit()) { o.state = 'idle'; setLying(p, false); tween(0.6, (k) => { p.inner.position.y = Math.sin(k * Math.PI) * 0.6; }); }
     } else if (o.state === 'stun') {
       o.moving = false; o.t -= dt;
-      if (o.t <= 0) { setLying(p, false); o.state = o.prev === 'follow' ? 'follow' : o.job ? 'work' : 'idle'; o.task = ''; }
+      if (o.t <= 0) { setLying(p, false); o.state = o.prev === 'follow' ? 'follow' : o.job ? 'work' : 'idle'; o.task = o.job && JOB_RES[o.job.kind] && o.carrier.n ? 'return' : ''; }
     } else if (!lit() && S.everLit) {
       // 火が消えた: かまどのそばで震える
       endIdle(o);
@@ -2903,11 +2916,14 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   }
   function stunPerson(o) {
     if (o.state === 'stun') return;
-    o.carrier.clear();
+    // 働き場の仲間は「仲間のよろい」で守られる
+    const g = o.state === 'work' ? up('guard') : 0;
+    if (g && R() < guardBlock(g)) { burst(o.x, o.z, 0xbfe3f2, 6, 0.9); sAt('hit', o.x, o.z, 0.5); return; }
+    if (!guardKeep(g)) o.carrier.clear();
     if (o.node) { o.node.res = null; o.node = null; }
     o.g.visible = true;
     o.prev = o.state;
-    o.state = 'stun'; o.t = 6; o.task = '';
+    o.state = 'stun'; o.t = g ? guardStun(g) : 6; o.task = '';
     setLying(o.p, true);
   }
 
@@ -3030,9 +3046,8 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       if (o.kind === 'beast') {
         // 地方のボス: 昼も夜も縄張りをうろつき、入ってきた者を襲う（火のそばには来ない）
         const B = BOSSES[o.bid];
-        // 働き場の仲間は襲わない（ボスは何度でも戻ってくるので、縄張りの働き場がずっと止まってしまう）
         let tgt = null, bd = 15;
-        for (const c of [player, ...people.filter((p) => p.state === 'follow' && p.g.visible)]) {
+        for (const c of [player, ...people.filter((p) => (p.state === 'work' || p.state === 'follow') && p.g.visible)]) {
           if ((c === player && player.down) || inHeat(c.x, c.z) || Math.hypot(c.x - o.home.x, c.z - o.home.z) > 26) continue;
           const d = Math.hypot(c.x - o.x, c.z - o.z);
           if (d < bd) { bd = d; tgt = c; }
