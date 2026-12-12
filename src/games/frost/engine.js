@@ -3480,7 +3480,11 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     const warm = inHeat(player.x, player.z);
     if (warm) {
       player.warmth = Math.min(100, player.warmth + 30 * dt);
-      player.hp = Math.min(hpMax(), player.hp + 0.5 * dt);
+      // 温泉に浸かるとハートが爆速で回復する（1秒で約3個）
+      const bath = Math.hypot(player.x - AREAS.spring.x, player.z - AREAS.spring.z) < SPRING_R + 1;
+      const hp0 = player.hp;
+      player.hp = Math.min(hpMax(), player.hp + (bath ? 3 : 0.5) * dt);
+      if (bath && hp0 < hpMax() && player.hp >= hpMax()) say('♨️ 温泉でハートが全回復した！', 2.5);
     } else {
       const shelter = Math.hypot(player.x, player.z) < 9 && !S.everLit ? 0.45 : 1;
       const ar = areaAt(player.x, player.z), wild = zoneOf(player.x, player.z) === 2 ? (ar ? AREAS[ar].cold : 1.25) : 1;
