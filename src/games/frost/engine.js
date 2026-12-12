@@ -109,16 +109,17 @@ const FURN = [null,
   { r: 18, max: 520, cost: { wood: 160, coal: 90, meat: 20 } },
   { r: 21, max: 680, cost: { wood: 260, coal: 160, meat: 50 } },
   { r: 24, max: 860, cost: { wood: 400, coal: 260, meat: 100 } },
-  { r: 27, max: 1050, cost: { wood: 450, coal: 300, meat: 120, iron: 20 } },
-  { r: 30, max: 1250, cost: { wood: 550, coal: 380, meat: 150, iron: 45 } },
-  { r: 33, max: 1500, cost: { wood: 700, coal: 480, meat: 190, iron: 80 } },
-  { r: 36, max: 1800, cost: { wood: 900, coal: 600, meat: 240, iron: 130 } },
-  { r: 39, max: 2100, cost: { wood: 1000, coal: 700, meat: 280, iron: 160, crystal: 20 } },
-  { r: 42, max: 2400, cost: { wood: 1200, coal: 850, meat: 330, iron: 200, crystal: 45 } },
+  // Lv7 から: 木と石炭を減らして、余りがちな鉄を多めに
+  { r: 27, max: 1050, cost: { wood: 340, coal: 220, meat: 120, iron: 40 } },
+  { r: 30, max: 1250, cost: { wood: 410, coal: 280, meat: 150, iron: 90 } },
+  { r: 33, max: 1500, cost: { wood: 530, coal: 360, meat: 190, iron: 160 } },
+  { r: 36, max: 1800, cost: { wood: 680, coal: 450, meat: 240, iron: 260 } },
+  { r: 39, max: 2100, cost: { wood: 750, coal: 520, meat: 280, iron: 320, crystal: 20 } },
+  { r: 42, max: 2400, cost: { wood: 900, coal: 640, meat: 330, iron: 400, crystal: 45 } },
 ];
 // 第4章〜: Lv13〜26（各章 2 段階）。暖かい範囲は盆地いっぱい（48）まで、燃料の上限は伸び続ける
 for (let lv = 13; lv <= 26; lv++) {
-  const k = lv - 12, cost = { wood: 1200 + 60 * k, coal: 850 + 40 * k, meat: 330 + 15 * k, iron: 200 + 15 * k, crystal: 45 + 5 * k, obsidian: 10 + 5 * (lv - 13) };
+  const k = lv - 12, cost = { wood: 900 + 40 * k, coal: 650 + 25 * k, meat: 330 + 15 * k, iron: 350 + 30 * k, crystal: 45 + 5 * k, obsidian: 10 + 5 * (lv - 13) };
   if (lv >= 17) cost.gear = 10 + 5 * (lv - 17);
   if (lv >= 21) cost.star = 8 + 4 * (lv - 21);
   FURN.push({ r: Math.min(48, 42 + k * 0.5), max: 2400 + 250 * k, cost });
@@ -256,6 +257,9 @@ const PADS = [
 ];
 // 既存の建物は第2章で上の段階を追加（鉄とかまど Lv7 以上が要る）
 for (const [id, lv] of [['lumber', { wood: 200, coal: 80, iron: 15, flv: 7 }], ['mine', { wood: 220, coal: 100, iron: 15, flv: 7 }], ['hunter', { wood: 160, coal: 60, meat: 30, iron: 10, flv: 7 }], ['stoker', { wood: 160, coal: 80, iron: 10, flv: 8 }]]) PADS.find((p) => p.id === id).levels.push(lv);
+// 木と石炭が足りなくなりやすいので、木こり小屋と炭鉱は第3章・第5章でさらに上げられる（Lv = 働き手の数。余りがちな鉄を多めに使う）
+PADS.find((p) => p.id === 'lumber').levels.push({ wood: 300, coal: 120, iron: 80, crystal: 10, flv: 11 }, { wood: 400, coal: 160, iron: 150, crystal: 20, obsidian: 20, flv: 15 });
+PADS.find((p) => p.id === 'mine').levels.push({ wood: 320, coal: 100, iron: 80, crystal: 10, flv: 11 }, { wood: 420, coal: 140, iron: 150, crystal: 20, obsidian: 20, flv: 15 });
 // ---- 第4章〜第10章: 地方ごとに 道・キャンプ・働き手の建物・名所の建物、村に大きな館 ----
 // 章の主な資源と、その章のかまど Lv
 const CH_RES = { 4: 'obsidian', 5: 'obsidian', 6: 'gear', 7: 'star', 8: 'star', 9: 'gear', 10: 'star' };
