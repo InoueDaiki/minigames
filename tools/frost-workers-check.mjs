@@ -19,6 +19,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = await im
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SECS = +process.argv[2] || 400;
+const ONLY = process.argv[3] ? process.argv[3].split(',').map(Number) : null; // 例: 6,8 でその章だけ
 const PORT = 4179;
 const CH = [0, 0, 20, 37, 53, 66, 79, 92, 105, 118, 131, 144];
 const JOB_RES = { lumber: 'wood', mine: 'coal', ironmine: 'iron', quarry: 'crystal', obsmine: 'obsidian', gearworks: 'gear', starhut: 'star' };
@@ -42,8 +43,9 @@ async function run(ch, lvl) {
       try { ok = !p.gate || p.gate(s); } catch {}
       if (ok) s.built[p.id] = p.kind === 'up' ? 1 : lvl === 1 ? 1 : p.levels.length;
     }
+    // ボスは生きたまま（見張り小屋の護衛が追い払えるか）
     // 'few': 建物は Lv最大、仲間は働き場の数だけ（足りないときも、どの働き場にも1人は入るか）
-    if (lvl === 'few') s.pop = d.pads.filter((p) => s.built[p.id] && ['stoker', 'lumber', 'mine', 'ironmine', 'quarry', 'obsmine', 'gearworks', 'starhut', 'hunter'].includes(p.kind)).length;
+    if (lvl === 'few') s.pop = d.pads.filter((p) => s.built[p.id] && ['stoker', 'lumber', 'mine', 'ironmine', 'quarry', 'obsmine', 'gearworks', 'starhut', 'hunter', 'watch'].includes(p.kind)).length;
     for (const t of ['wood', 'coal', 'meat', 'iron', 'crystal', 'obsidian', 'gear', 'star']) s.stock[t] = 50;
     return JSON.stringify(s);
   }, { ch, lvl, CH });
@@ -64,7 +66,7 @@ async function run(ch, lvl) {
 
 let fail = 0;
 const cases = [];
-for (let ch = 3; ch <= 10; ch++) for (const lvl of [1, 'max', 'few']) cases.push([ch, lvl]);
+for (let ch = 3; ch <= 10; ch++) if (!ONLY || ONLY.includes(ch)) for (const lvl of [1, 'max', 'few']) cases.push([ch, lvl]);
 const results = [];
 for (let i = 0; i < cases.length; i += 4) results.push(...(await Promise.all(cases.slice(i, i + 4).map(([c, l]) => run(c, l)))));
 for (const r of results) {

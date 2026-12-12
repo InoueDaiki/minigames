@@ -172,6 +172,7 @@ const KIND = {
   stoker: { name: '火夫小屋', icon: '🛢️', r: 1.5 },
   hunter: { name: '狩猟小屋', icon: '🏹', r: 1.5 },
   tower: { name: '見張り台', icon: '🗼', r: 1.0 },
+  watch: { name: '見張り小屋', icon: '🛡️', r: 1.3 },
   workshop: { name: '工房', icon: '🔨', r: 1.5 },
   lodge: { name: '長屋', icon: '🏠', r: 1.9 },
   pass: { name: '峠の雪かき', icon: '🏔️', r: 0 },
@@ -191,7 +192,7 @@ const KIND = {
   kennel: { name: '犬ぞり', icon: '🛷', r: 1.4 },
   up: { name: '', icon: '', r: 0 },
 };
-const JOBS = ['stoker', 'lumber', 'mine', 'ironmine', 'quarry', 'obsmine', 'gearworks', 'starhut', 'hunter'];
+const JOBS = ['stoker', 'lumber', 'mine', 'ironmine', 'quarry', 'obsmine', 'gearworks', 'starhut', 'hunter', 'watch'];
 const JOB_RES = { lumber: 'wood', mine: 'coal', ironmine: 'iron', quarry: 'crystal', obsmine: 'obsidian', gearworks: 'gear', starhut: 'star' }; // 働き手を割り当てる優先順
 
 const flvOf = (S) => 1 + (S.built.furnace || 0);
@@ -277,6 +278,13 @@ const LANDMARKS = {
   const work = { 4: ['obsmine', 'obsmine', [-6, -14]], 5: ['lumber2', 'lumber', [-6, 14]], 6: ['gearworks', 'gearworks', [-10, 10]], 7: ['starhut', 'starhut', [-8, -14]], 9: ['gearworks2', 'gearworks', [-12, 14]] };
   for (const rg of REGIONS) {
     const c = rg.ch, j = sc(c), q0 = CH[c];
+    // 見張り小屋: 地方のボスが出てくると建てられる。護衛の仲間が常駐して、働き場に近づくボスを追い払う（Lv = 護衛の人数）
+    const rr = c >= 4 ? res(c, 15) : {};
+    add('watch_' + rg.id, 'watch', c === 3 ? { x: 15, z: 146 } : W(rg, -22, 6), [
+      { wood: 150 + 30 * j, coal: 60 + 10 * j, iron: 30 + 5 * j, crystal: 5 + 3 * j },
+      { wood: 250 + 30 * j, coal: 100 + 10 * j, iron: 50 + 5 * j, crystal: 15 + 3 * j },
+      { wood: 350 + 30 * j, coal: 150 + 10 * j, iron: 80 + 5 * j, crystal: 25 + 3 * j, ...rr },
+    ], (s) => s.q >= (c === 3 ? CH3 + 10 : q0 + 9), { rg: rg.id, title: AREAS[rg.id].name + 'の見張り小屋' });
     if (c < 4) continue;
     const r1 = c === 4 ? {} : res(c - 1, 10 + 2 * j); // 前の章の資源も少し
     add(rg.gap, 'gap', fromAxis(rg, 127, 0), [{ wood: 300 + 60 * j, coal: 150 + 30 * j, iron: 60 + 15 * j, crystal: 10 * j, ...r1 }], (s) => s.q >= q0, { rg: rg.id });
@@ -301,6 +309,8 @@ const LANDMARKS = {
   add('beacon3', 'beacon', W(REG.tower, -14, 12), [{ wood: 400, coal: 200, iron: 80, star: 10 }], (s) => s.q >= CH[10] + 4);
   add('beacon4', 'beacon', W(REG.tower, 10, -16), [{ wood: 400, coal: 200, iron: 80, star: 10 }], (s) => s.q >= CH[10] + 4);
 }
+// 地形（岩・氷晶・木など）の配置で避ける建設マス。後から足したマスは入れない（遊んでいる世界が変わらないように）
+const WPADS = PADS.filter((p) => p.kind !== 'watch');
 const BOSS_Q = CH2 + 12, BEAR_Q = CH3 + 10;
 const CARAVAN = { x: -127, z: 20 }; // 遭難したキャラバン（湖の向こう）
 const PILE = {
@@ -1044,6 +1054,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   BLD.obsmine = () => workHut(0x4a4440, [part(Box(0.9, 0.5, 0.6), 0x2c3038, [1.6, 0.35, 0.5]), part(Cone(0.14, 0.4, 4), OBS, [1.5, 0.75, 0.5]), part(Cone(0.12, 0.34, 4), OBS2, [1.75, 0.7, 0.4], [0.3, 0, 0.3]), part(Box(0.08, 1.0, 0.08), WOOD, [-1.5, 0.5, 0.6])]);
   BLD.gearworks = () => workHut(0x6a5a4a, [...gearGeo(0.45, 0xa08a5a, [1.2, 1.1, 0.92], [0, 0, 0]), ...gearGeo(0.3, 0x8a8f99, [-1.2, 1.0, 0.92], [0, 0, 0]), part(Box(0.4, 1.1, 0.4), STONE, [0.6, 2.1, -0.4])]);
   BLD.starhut = () => workHut(0x4f5a7a, [part(Cyl(0.08, 0.1, 1.0, 6), 0x2c3038, [1.3, 1.9, 0], [0, 0, -0.6]), part(Cyl(0.16, 0.12, 0.5, 8), 0xc8d0da, [1.6, 2.3, 0], [0, 0, -0.6]), part(Ico(0.2), 0xffe46a, [-1.5, 0.3, 0.6])]);
+  BLD.watch = () => workHut(0x5a4a3a, [part(Cyl(0.06, 0.06, 2.6, 6), WOOD, [1.4, 1.3, 0.7]), part(Box(0.7, 0.45, 0.04), 0xc84a3a, [1.78, 2.35, 0.7]), part(Cone(0.12, 0.35, 4), 0xc8d0da, [-1.4, 1.75, 0.7]), part(Cyl(0.04, 0.04, 1.6, 5), WOOD, [-1.4, 0.8, 0.7])]);
   // 峠をふさぐ雪だまりと倒木
   const DRIFT = merged([
     part(Ico(3.2), SNOW, [0, 0, 0], [0, 0, 0], [2.4, 0.75, 1.1]),
@@ -1244,7 +1255,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   }
   const ROCKFIELDS = []; // 雪原の岩場の中心（ミニマップに出す）
   {
-    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
+    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && WPADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
     let tries = 0;
     while (nodes.filter((n) => n.type === 'coal').length < 14 && tries++ < 2000) {
       const a = rnd() * TAU, r = 3 + rnd() * 9, x = COAL.x + Math.cos(a) * r, z = COAL.z + Math.sin(a) * r;
@@ -1462,7 +1473,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       }
       for (let i = 0; i < 14; i++) {
         const a = rnd() * TAU, r = 10 + rnd() * 17, { x, z } = at(rg, Math.cos(a) * r, Math.sin(a) * r);
-        if (extraCol.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + 3) && PADS.every((q) => Math.hypot(q.x - x, q.z - z) > 5)) rock(x, z, 1 + rnd() * 0.8, true, 0x3a3330);
+        if (extraCol.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + 3) && WPADS.every((q) => Math.hypot(q.x - x, q.z - z) > 5)) rock(x, z, 1 + rnd() * 0.8, true, 0x3a3330);
       }
     }
     // 樹氷の森: 千年樹と、ふちの白い木
@@ -1519,7 +1530,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       extraCol.push({ x: cv.x - rg.ux * 3, z: cv.z - rg.uz * 3, r: 4.8 });
       for (let i = 0; i < 12; i++) {
         const a = rnd() * TAU, r = 8 + rnd() * 18, { x, z } = at(rg, Math.cos(a) * r, Math.sin(a) * r);
-        if (extraCol.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + 3) && PADS.every((q) => Math.hypot(q.x - x, q.z - z) > 5) && Math.abs(perpOf(rg, x, z)) > 4) rock(x, z, 1.2 + rnd() * 1.3);
+        if (extraCol.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + 3) && WPADS.every((q) => Math.hypot(q.x - x, q.z - z) > 5) && Math.abs(perpOf(rg, x, z)) > 4) rock(x, z, 1.2 + rnd() * 1.3);
       }
     }
     // 凍った都: 家並みと凍った噴水
@@ -1531,7 +1542,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       extraCol.push({ x: pl.x, z: pl.z, r: 2 });
       const houses = [[-6, -20], [3, -21], [-16, -14], [20, 4], [16, 18], [4, 22], [-16, 4], [-22, -6], [24, -8], [-4, 20], [10, -24]];
       for (const [f, s2] of houses) {
-        const q = at(rg, f, s2); if (PADS.some((p2) => Math.hypot(p2.x - q.x, p2.z - q.z) < 5.5) || Math.abs(perpOf(rg, q.x, q.z)) < GAP_W + 1 && f < 0) continue;
+        const q = at(rg, f, s2); if (WPADS.some((p2) => Math.hypot(p2.x - q.x, p2.z - q.z) < 5.5) || Math.abs(perpOf(rg, q.x, q.z)) < GAP_W + 1 && f < 0) continue;
         const h = 2.4 + rnd() * 1.6, ry = rnd() * 0.4 - 0.2 + Math.atan2(rg.ux, rg.uz);
         parts.push(part(Box(4, h, 3.4), rnd() < 0.5 ? 0x8a7a6a : 0x7a6a5a, [q.x, h / 2, q.z], [0, ry, 0]), part(Cone(2.9, 1.4, 4), SNOW, [q.x, h + 0.7, q.z], [0, ry + Math.PI / 4, 0], [1, 1, 0.85]),
           part(Box(0.4, 0.4, 3.5), 0xffd27a, [q.x, h * 0.6, q.z], [0, ry, 0], [1, 1, 1.01]));
@@ -1546,7 +1557,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       extraCol.push({ x: c0.x, z: c0.z, r: 5.6 });
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * TAU + 0.2, r = 12 + rnd() * 12, { x, z } = at(rg, 6 + Math.cos(a) * r, Math.sin(a) * r), h = 3 + rnd() * 5;
-        if (PADS.some((p2) => Math.hypot(p2.x - x, p2.z - z) < 5) || Math.abs(perpOf(rg, x, z)) < GAP_W && alongOf(rg, x, z) < rg.D) continue;
+        if (WPADS.some((p2) => Math.hypot(p2.x - x, p2.z - z) < 5) || Math.abs(perpOf(rg, x, z)) < GAP_W && alongOf(rg, x, z) < rg.D) continue;
         parts.push(part(Cone(0.9, h, 5), 0xcfeaf6, [x, h / 2, z], [0.1, rnd() * 3, 0.08])); extraCol.push({ x, z, r: 0.9 });
       }
     }
@@ -1555,7 +1566,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   {
     // ---- 第3章: 氷河の洞窟の氷晶と、凍った海の釣り穴 ----
     let tries = 0;
-    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && PADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
+    const ok = (x, z, gap) => nodes.every((n) => Math.hypot(n.x - x, n.z - z) > gap) && WPADS.every((p) => p.id === 'kennel' || p.id === 'up_armor' || (Math.hypot(p.x - x, p.z - z) > 3.4 && Math.hypot(p.x - x, p.z + 2.4 - z) > 3));
     const C = AREAS.cave, clear = (x, z, g) => extraCol.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + g);
     while (nodes.filter((n) => n.type === 'crystal').length < 12 && tries++ < 3000) {
       const a = rnd() * TAU, r = 2 + rnd() * 9, x = C.x + 4 + Math.cos(a) * r, z = C.z + Math.sin(a) * r;
@@ -1691,6 +1702,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
   // 峠・裂け目を経由して歩く。着いたら true
   //  働き手には見張りがつく: 目的地へ近づかないまま STUCK_WALK m 歩くか STUCK_T 秒たったら（道の判定の不具合で行ったり来たり・
   //  壁に引っかかる等）、目的地まで「近道」して着いたことにする。経路探索に何か不具合があっても、仕事（資材運び）は止まらない
+  const WATCH_SCARE = [0, 45, 75, 120]; // 見張り小屋 Lv ごとの、ボスが働き場に近づかない秒数
   const STUCK_T = 25, STUCK_WALK = 90, stuckLog = [], delivered = {}; // delivered: 働き場ごとに運んだ数（確認用）
   function go(o, tx, tz, speed, dt, stop = 0.15) {
     const s = southWay(o, tx, tz);
@@ -1842,7 +1854,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
     if (p.kind === 'gap') return REG[p.rg || 'coast'].gapTitle;
     if (p.kind === 'landmark') return LANDMARKS[p.lm].names[Math.min(lv, 1)];
     if (p.kind === 'lighthouse') return ['', '🏮 灯台の土台', '🏮 灯台の塔', '🏮 灯台に火をともす'][lv + 1];
-    if (p.title) return `${KIND[p.kind].icon} ${p.title}`;
+    if (p.title) return `${KIND[p.kind].icon} ${p.title}${p.kind === 'watch' && lv ? ` Lv${lv + 1}` : ''}`;
     if (p.kind === 'up') return `${UPS[p.up].icon} ${UPS[p.up].name} ${lv ? `Lv${lv}→${lv + 1}` : `Lv${lv + 1}`}`;
     if (p.kind === 'kennel') return lv ? `🛷 犬ぞり Lv${lv + 1}（犬 ${Math.min(dogCount(), lv + 1)}/${lv + 1}）` : '🛷 犬ぞりを作る';
     if (p.kind === 'furnace') return `🔥 かまど強化 Lv${flv() + 1}`;
@@ -1894,6 +1906,7 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       const lhMsg = ['', '', '🏮 灯台の塔が建った！あとは火をともすだけ', '🏮 灯台に火がともった！光が凍てつく海を照らす'];
       if (p.kind === 'landmark' && lv > 1) { say(LANDMARKS[p.lm].msgs[1], 4); snd.play('level'); }
       else if (p.kind === 'cart') { say(['', '🛤️ トロッコが直った！採鉄所の鉄を線路で村まで運ぶ', '🛤️ トロッコ Lv2！たくさん積めて速くなった。積み場で荷を降ろせる', '🛤️ トロッコ Lv3！もっと速く、採鉄所の働き手が1人増えた'][lv], 4); if (lv > 1) snd.play('level'); }
+      else if (p.kind === 'watch') { say(`🛡️ ${p.title}${lv > 1 ? ` Lv${lv}` : ''}！護衛の仲間${lv}人が、働き場に近づくボスを追い払う（${WATCH_SCARE[lv]}秒）`, 4); if (lv > 1) snd.play('level'); }
       else if (p.kind === 'kennel') say(lv > 1 ? `🛷 犬ぞり Lv${lv}！犬を${lv}匹までつなげる` : dogCount() ? '🛷 犬ぞりができた！村の外では犬が引いてくれる。肉を背中に積んでおこう' : '🛷 犬ぞりができた！各地の迷い犬を探して連れ帰ろう', 4);
       else if (p.kind === 'outpost' && p.title) say(`🔥 ${p.title}！ここで暖まれる。倒れてもここで目覚める`);
       else say(p.kind === 'lighthouse' ? lhMsg[lv] || msg : lv > 1 ? `${KIND[p.kind].icon} ${KIND[p.kind].name} Lv${lv}！働き手が増えた` : msg);
@@ -2877,6 +2890,25 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
           o.fetchType = S.stock.coal > 0 ? 'coal' : 'wood'; o.task = 'fetch';
         } else moveTo(o, pad.x - 0.8, pad.z + 2.0, 2, dt, 0.4);
       }
+    } else if (k === 'watch') {
+      // 見張り小屋の護衛: ふだんは小屋の前に立ち、ボスが働き場の仲間を襲う・小屋に近づくと駆けつけて追い払う
+      const pad = o.job.pad, lv = padLevel(pad);
+      const boss = wolves.find((w) => w.boss && w.bid && BOSSES[w.bid].rg === pad.rg);
+      // ボスが仲間を襲った・仲間（働き手）や小屋のそば 20m に来たら出動
+      //  一度出動したら、追い払うまで（またはボスが遠くへ行くまで）追いかける
+      if (boss && !(boss.scared > 0) && (boss.hitWorker || Math.hypot(boss.x - pad.x, boss.z - pad.z) < 20
+        || people.some((q) => q.job && q.job.kind !== 'watch' && (q.state === 'work' || q.state === 'stun') && Math.hypot(q.x - boss.x, q.z - boss.z) < 20))) o.alarmT = 15;
+      else o.alarmT = (o.alarmT || 0) - dt;
+      const alarm = boss && !(boss.scared > 0) && o.alarmT > 0;
+      if (alarm) {
+        if (Math.hypot(boss.x - o.x, boss.z - o.z) > 3.2) go(o, boss.x, boss.z, 5.6, dt, 3);
+        else {
+          boss.scared = WATCH_SCARE[lv] || WATCH_SCARE[1]; boss.hitWorker = false;
+          o.p.swing = 0.28; faceTo(o, boss.x, boss.z, dt);
+          burst(boss.x, boss.z, 0xffe27a, 12, 1.2); sAt('hit', boss.x, boss.z, 0.8);
+          if (Math.hypot(player.x - boss.x, player.z - boss.z) < 30) say(`🛡️ 見張りの仲間が${boss.name}を追い払った！`, 3);
+        }
+      } else go(o, pad.x + (o.job.i - 1) * 1.3, pad.z + 2.3, 2.5, dt, 0.4);
     } else if (k === 'hunter') {
       if (o.task === 'out') {
         if (moveTo(o, o.tx, o.tz, 3.8, dt, 0.5)) { o.task = 'away'; o.t = 14; o.g.visible = false; }
@@ -3030,13 +3062,15 @@ export function createGame({ canvas, root, labelsEl, ui, map = () => null }) {
       if (o.kind === 'beast') {
         // 地方のボス: 昼も夜も縄張りをうろつき、入ってきた者を襲う（火のそばには来ない）
         const B = BOSSES[o.bid];
-        // 働き場の仲間は襲わない（ボスは何度でも戻ってくるので、縄張りの働き場がずっと止まってしまう）
+        // 見張り小屋の護衛に追い払われている間は、働き場の仲間を襲わない（護衛自身はいつも襲わない）
+        if (o.scared > 0) o.scared -= dt;
         let tgt = null, bd = 15;
-        for (const c of [player, ...people.filter((p) => p.state === 'follow' && p.g.visible)]) {
+        for (const c of [player, ...people.filter((p) => ((p.state === 'work' && !(o.scared > 0) && p.job.kind !== 'watch') || p.state === 'follow') && p.g.visible)]) {
           if ((c === player && player.down) || inHeat(c.x, c.z) || Math.hypot(c.x - o.home.x, c.z - o.home.z) > 26) continue;
           const d = Math.hypot(c.x - o.x, c.z - o.z);
           if (d < bd) { bd = d; tgt = c; }
         }
+        o.hitWorker = !!tgt && tgt !== player && tgt.state === 'work';
         o.atk -= dt;
         if (tgt && bd > 2.6) moveTo(o, tgt.x, tgt.z, B.speed || 4.3, dt, 2.55);
         else if (tgt) {
